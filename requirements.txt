@@ -1,0 +1,15 @@
+# Runtime dependencies, pinned (these go into the Docker image).
+# For development and tests, install requirements-dev.txt instead:
+#   .venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+fastmcp==4.2.11
+fastapi==0.168.5
+pydantic==2.14.4
+pydantic-settings==2.16.4
+uvicorn==0.58.0
+sse-starlette==4.0.1
+asyncpg==0.32.0
+argon2-cffi==25.1.0
+PyJWT==2.15.1
+rapidfuzz==4.0.1
+openai==3.76.1
+requests==2.34.2

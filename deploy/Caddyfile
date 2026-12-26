@@ -1,0 +1,18 @@
+# SITE_ADDRESS: a domain (twiggy.example.com) gets automatic HTTPS; ":80" serves plain HTTP.
+{$SITE_ADDRESS} {
+	encode zstd gzip
+	request_body {
+		max_size 2MB
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		X-Frame-Options SAMEORIGIN
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+	reverse_proxy app:8000 {
+		# Send streamed responses (chat tokens, live order status, MCP) at once, never buffered.
+		flush_interval -1
+	}
+}

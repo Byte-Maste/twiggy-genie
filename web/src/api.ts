@@ -1,0 +1,134 @@
+// API: small helpers around fetch for the Twiggy REST API, plus the shapes it returns.
+// The login token is kept in localStorage so a page refresh keeps you signed in.
+
+const TOKEN_KEY = "twiggy_token";
+
+export type Diet = "veg" | "jain" | "eggetarian" | "nonveg";
+
+export interface Profile {
+  name: string;
+  address_text: string;
+  lat: number;
+  lng: number;
+  city: string;
+  diet: Diet;
+  allergens: string[];
+  default_budget: number;
+}
+
+export interface CartLine {
+  dish_id: string;
+  name: string;
+  qty: number;
+  unit_price: number;
+  line_total: number;
+  veg_type: string;
+  spice_level: number;
+  allergens: string[];
+}
+
+export interface Cart {
+  restaurant_id: string | null;
+  restaurant_name: string | null;
+  items: CartLine[];
+  subtotal: number;
+  delivery_fee: number;
+  total: number;
+  eta_minutes: number | null;
+  warnings: string[];
+}
+
+export interface Preview {
+  confirmation_id: string;
+  restaurant_name: string;
+  items: CartLine[];
+  total: number;
+  eta_minutes: number;
+  address: string;
+  requires_high_value_confirmation: boolean;
+  over_budget: boolean;
+}
+
+export type OrderStatus = "PLACED" | "ACCEPTED" | "PREPARING" | "OUT_FOR_DELIVERY" | "DELIVERED" | "CANCELLED";
+
+export interface Order {
+  order_id: string;
+  status: OrderStatus;
+  restaurant_name: string;
+  items: CartLine[];
+  total: number;
+  eta_minutes: number;
+  created_at: string;
+}
+
+export interface ApiToken {
+  id: string;
+  label: string;
+  created_at: string;
+  last_used_at: string | null;
+  revoked: boolean;
+}
+
+// An error from the API, with its stable code (e.g. "POLICY_VIOLATION").
+export class ApiError extends Error {
+  code: string;
+  status: number;
+
+  constructor(code: string, message: string, status: number) {
+    super(message);
+    this.code = code;
+    this.status = status;
+  }
+}
+
+// Read and write the saved login token. Storage can be blocked (private mode), so never let it throw.
+export function getToken(): string | null {
+  try {
+    return localStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setToken(token: string | null): void {
+  try {
+    if (token) localStorage.setItem(TOKEN_KEY, token);
+    else localStorage.removeItem(TOKEN_KEY);
+  } catch {
+    // storage unavailable: the token just won't survive a refresh
+  }
+}
+
+// The headers every request sends: JSON, and the login token if we have one.
+export function authHeaders(): Record<string, string> {
+  const token = getToken();
+  return {
+    "Content-Type": "application/json",
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+}
+
+// Call the API. Errors come back as ApiError with the server's code and message.
+export async function api<T>(path: string, options: { method?: string; body?: unknown } = {}): Promise<T> {
+  const response = await fetch(`/api${path}`, {
+    method: options.method ?? "GET",
+    headers: authHeaders(),
+    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+  });
+  if (response.status === 204) return undefined as T;
+
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new ApiError(data.code ?? "ERROR", data.message ?? response.statusText, response.status);
+  }
+  return data as T;
+}
+
+export const CITIES = ["Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Chennai", "Pune"];
+export const DIETS: { value: Diet; label: string }[] = [
+  { value: "veg", label: "Vegetarian" },
+  { value: "jain", label: "Jain" },
+  { value: "eggetarian", label: "Eggetarian" },
+  { value: "nonveg", label: "Non-vegetarian" },
+];
+export const ALLERGENS = ["peanut", "tree_nut", "dairy", "gluten", "soy", "egg", "shellfish"];

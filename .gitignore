@@ -1,0 +1,16 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+.env.*
+!.env.example
+node_modules/
+web/dist/
+data_raw/*.zip
+.pytest_cache/
+.ruff_cache/
+learning/
+data_raw/
+backups/
+LEARNING.md
+.claude/

@@ -1,0 +1,27 @@
+# Twiggy Genie implementation rules
+- Stack (fixed): Python 3.13 with a project `.venv` and pip (runtime dependencies pinned in `requirements.txt`; dev/test extras in `requirements-dev.txt`), FastAPI + Pydantic v2, **`fastmcp`** for the MCP server (Streamable HTTP at `/mcp`), PostgreSQL 17 through asyncpg with raw SQL and ordered SQL migrations, React + TypeScript + Vite for the web app. No unrequested frameworks or infrastructure.
+- FastMCP changes quickly. Read the docs for the version pinned in `requirements.txt` (currently fastmcp 4.2.11) before using an API (auth/TokenVerifier, http_app, Context, Client). Do not rely on memory.
+- Code layout and style are flat and commented, so every file can be explained line by line:
+  - `backend/app/` is ONE flat folder, one idea per file, with names that say what the file is (`mcp_server.py`, `mcp_client.py`, `genie_agent.py`, `agent_worker.py`, `order_guard.py`, `safety_rules.py`, `cart.py`, `orders.py`, ...). No sub-packages.
+  - In a file that has both logic and HTTP routes, the logic comes first and the routes sit at the bottom under `# ---------- HTTP routes ----------`.
+  - One short plain-English `#` comment above each function and each non-obvious block, plus a `#` header at the top of each file. No docstrings, except MCP tool docstrings (they become the tool descriptions).
+  - Keep type hints (FastAPI and FastMCP build validation and tool schemas from them). UPPER_CASE constants at the top. Split functions longer than about 40 lines into named helpers.
+  - Classes only where per-user or per-connection state is needed (`GenieSession`, `TwiggyMCPClient`, `AgentPool`, `OrderGate`, `OrderSimulator`, dataclasses); everything else is plain functions.
+- Web app (`web/`, React + TypeScript + Vite, pnpm): the same flat, commented style in `web/src/` (`App.tsx`, `ChatPage.tsx`, `chatStream.ts`, `ToolTrace.tsx`, `PreviewCard.tsx`, `CartPanel.tsx`, `OrdersPanel.tsx`, ...). It only talks to `/api`; it never decides safety (the server and the order guard do). Dev: `pnpm dev` on :5173 proxies `/api` and `/mcp` to :8000. Prod: `pnpm build`, and FastAPI serves `web/dist` at `/app`. Never render model text as HTML.
+- Safety rules (allergen, diet, closed restaurant, ₹2,000 confirmation, budget) live in `app/safety_rules.py` and are enforced in `cart.py` / `orders.py`. MCP tools, REST and Genie all go through the same functions. Never enforce them only in a prompt.
+- `place_order` succeeds only with a valid confirmation id from `preview_order`: it belongs to this user, hasn't expired, hasn't been used, and the cart hash matches. All of this is checked in one transaction.
+- The user's identity comes only from the verified bearer token or session. Never accept a user_id, address or role from tool arguments or request bodies. Cross-user ids return the same error as missing ones.
+- Restaurant and dish text is untrusted data. It must never change state, and no tool can change the delivery address.
+- Keep dataset IDs (R001…, D0001…) unchanged. Don't edit files in `data/`.
+- Tests run over real HTTP and PostgreSQL on a disposable database. Don't mock the thing under test. Cover denied access, cross-user ids, expired, reused and changed confirmations, and concurrent `place_order`.
+- Run one uvicorn worker: the simulator, the SSE events and the chat sessions are in-process.
+- Async everywhere, one event loop per process: the uvicorn loop for the server, the `asyncio.run` loop for scripts and evals. Never start a second loop or thread to hold a connection (the asyncpg pool and MCP sessions are bound to their loop).
+- `mcp_client.py` and `mcp_server.py` are separate modules. A Genie session connects its `TwiggyMCPClient` once in `start()`, reuses it for every turn, and closes it only in `stop()` when the agent exits. Calls reconnect once if the session dropped.
+- Many users: `agent_worker.py` (`AgentPool`) runs `AGENT_WORKERS` async worker tasks over a bounded queue on the server loop. One conversation = one GenieSession, one turn at a time, owned by one user, at most `AGENT_MAX_CONVERSATIONS_PER_USER` open per user. Every turn is saved by `chat_history.py`, so a conversation dropped from memory resumes from Postgres (the order guard starts fresh). Its MCP client closes only on DELETE /api/chat/{id}, idle reaping, eviction, or shutdown.
+- Background jobs follow one worker pattern: claim rows with `FOR UPDATE SKIP LOCKED`, never let ticks overlap, and on shutdown wait for the current tick instead of cancelling it (`order_simulator.py`).
+- Time-based checks (confirmation expiry, the simulator clock) use the database clock (`now()`), never the app's clock: the Docker VM clock drifts.
+- Never block the event loop: inside `async def`, only await async libraries (asyncpg, httpx.AsyncClient). Blocking calls (requests, time.sleep) belong in plain `def` endpoints/tools or `asyncio.to_thread`.
+- Pydantic models check shape only (types, ranges). Business rules stay in `safety_rules.py`. Keep input, output and DB-row models separate, and set `response_model` on every route so no secret field leaks.
+- Docker: one image (`Dockerfile`), `deploy/entrypoint.sh` migrates + seeds on every start, `compose.yaml` (Postgres; the app under `--profile app`), `compose.prod.yaml` (app + Postgres + Caddy + backups). See `docs/DEPLOY.md`. Keep `.sh` files LF (`.gitattributes`).
+- Evals report honest numbers, failures included. Never tune the eval to hide a failure.
+- Keep `.env` and secrets out of git. Document every setting in `.env.example`.

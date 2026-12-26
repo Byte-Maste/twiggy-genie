@@ -1,0 +1,5 @@
+# Keep every text file LF in the repo (the app runs in Linux containers).
+* text=auto eol=lf
+# Shell scripts run inside Linux containers: always LF line endings, even on a Windows checkout.
+*.sh text eol=lf
+Dockerfile text eol=lf
