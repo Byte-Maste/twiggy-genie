@@ -5,6 +5,7 @@
 
 import asyncio
 import json
+import logging
 import math
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
@@ -18,6 +19,7 @@ from app.auth import CurrentUser, authenticate, bearer_token, current_user
 from app.cart import CartState, Evaluation, cart_hash, cart_lines, evaluate, load_state, raise_for_violations
 from app.config import settings
 from app.errors import AppError, not_found, unauthorized
+from app.logging_config import short_id
 from app.profile import get_profile
 from app.safety_rules import HIGH_VALUE_THRESHOLD
 from app.schemas import CartLine, OrderEvent, OrderOut, PlaceOrderIn, Preview, ProfileOut, Tracking
@@ -26,6 +28,7 @@ from app.security import new_confirmation_id
 ACTIVE = ("PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY")
 CANCELLABLE = ("PLACED", "ACCEPTED")
 FINISHED = {"DELIVERED", "CANCELLED"}
+log = logging.getLogger("twiggy.orders")
 
 ORDER_SELECT = """SELECT o.*, r.name AS restaurant_name FROM orders o
                   JOIN restaurants r ON r.id = o.restaurant_id"""
@@ -90,6 +93,8 @@ async def preview(user_id: UUID) -> Preview:
         )
 
     v = ev.verdict
+    log.info("user=%s preview restaurant=%s total=₹%d items=%d%s", short_id(user_id), state.restaurant.id, v.total,
+             len(state.lines), " HIGH-VALUE" if v.requires_high_value_confirm else "")
     return Preview(
         confirmation_id=confirmation_id, expires_at=expires_at,
         restaurant_id=state.restaurant.id, restaurant_name=state.restaurant.name, items=cart_lines(state.lines),
@@ -109,11 +114,14 @@ async def claim_confirmation(conn: asyncpg.Connection, user_id: UUID, confirmati
         confirmation_id, user_id,
     )
     if p is None:  # unknown, or someone else's: the same answer
+        log.warning("user=%s place_order REJECTED: unknown confirmation id", short_id(user_id))
         raise AppError("INVALID_CONFIRMATION",
                        "Unknown confirmation_id. Call preview_order and show it to the user first.", 404)
     if p["used_at"] is not None:
+        log.warning("user=%s place_order REJECTED: confirmation id already used", short_id(user_id))
         raise AppError("CONFIRMATION_USED", "This confirmation_id was already used.", 409)
     if p["expired"]:
+        log.warning("user=%s place_order REJECTED: confirmation id expired", short_id(user_id))
         raise AppError("CONFIRMATION_EXPIRED", "This confirmation_id has expired. Call preview_order again.", 410)
     return p
 
@@ -122,6 +130,7 @@ async def claim_confirmation(conn: asyncpg.Connection, user_id: UUID, confirmati
 def check_cart_still_matches(p: asyncpg.Record, state: CartState, profile: ProfileOut,
                              acknowledge_high_value: bool) -> None:
     if not state.lines or cart_hash(state, profile) != p["cart_hash"]:
+        log.warning("user=%s place_order REJECTED: cart or address changed after the preview", short_id(p["user_id"]))
         raise AppError("CART_CHANGED_REPREVIEW",
                        "The cart or address changed after the preview. Call preview_order again "
                        "and confirm with the user.", 409)
@@ -166,7 +175,11 @@ async def place(user_id: UUID, confirmation_id: str, acknowledge_high_value: boo
             snap = p["snapshot"]
             row = await create_order(conn, user_id, confirmation_id, snap, state.cart_id)
     except asyncpg.UniqueViolationError:  # backstop: orders.preview_id is UNIQUE in the schema
+        log.warning("user=%s place_order REJECTED: confirmation id used by a parallel request", short_id(user_id))
         raise AppError("CONFIRMATION_USED", "This confirmation_id was already used.", 409) from None
+
+    log.info("user=%s ORDER PLACED order=%s restaurant=%s total=₹%d items=%d", short_id(user_id),
+             str(row["id"])[:8], snap["restaurant_id"], snap["total"], len(snap["items"]))
 
     return OrderOut(
         order_id=str(row["id"]), status=row["status"], restaurant_id=snap["restaurant_id"],
@@ -248,6 +261,7 @@ async def cancel(user_id: UUID, order_id: str) -> OrderOut:
         await conn.execute("INSERT INTO order_events (order_id, status) VALUES ($1, 'CANCELLED')", row["id"])
         row = await owned_order(conn, user_id, order_id)
     order_events.publish(str(row["id"]), {"status": "CANCELLED"})
+    log.info("user=%s order=%s CANCELLED", short_id(user_id), str(row["id"])[:8])
     return to_order(row)
 
 

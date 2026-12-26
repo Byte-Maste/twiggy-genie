@@ -27,11 +27,17 @@ class ToolCallFunction:
 class ToolCall:
     id: str = ""
     function: ToolCallFunction = field(default_factory=ToolCallFunction)
+    # Provider extras that must go back unchanged. Gemini 3 puts a "thought_signature" here and
+    # rejects the next request (400) if the tool call comes back without it.
+    extra_content: dict | None = None
 
     # The shape the model expects to see again in the chat history.
     def model_dump(self) -> dict:
-        return {"id": self.id, "type": "function",
-                "function": {"name": self.function.name, "arguments": self.function.arguments}}
+        dumped = {"id": self.id, "type": "function",
+                  "function": {"name": self.function.name, "arguments": self.function.arguments}}
+        if self.extra_content:
+            dumped["extra_content"] = self.extra_content
+        return dumped
 
 
 # One answer from the model: text and/or tool calls, plus token counts and time taken.
@@ -83,6 +89,9 @@ async def collect_stream(stream: AsyncIterable, on_text: TextCallback | None = N
                 call.function.name += piece.function.name
             if piece.function and piece.function.arguments:
                 call.function.arguments += piece.function.arguments
+            extra = getattr(piece, "extra_content", None) or (getattr(piece, "model_extra", None) or {}).get("extra_content")
+            if extra:
+                call.extra_content = extra
 
     reply.content = visible_text(raw_text).strip()
     reply.tool_calls = [calls[i] for i in sorted(calls)]

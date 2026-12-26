@@ -132,7 +132,7 @@ preview shown in an earlier message.
 
 ## Tests
 
-`cd backend && python -m pytest` runs **103 tests** over real HTTP and a disposable PostgreSQL database. Nothing
+`cd backend && python -m pytest` runs **106 tests** over real HTTP and a disposable PostgreSQL database. Nothing
 under test is mocked. They cover:
 - every way a confirmation id can be wrong (made up, expired, reused, someone else's, cart or address changed);
 - 5 simultaneous `place_order` calls producing exactly one order;
@@ -143,8 +143,60 @@ under test is mocked. They cover:
 
 ## Evals
 
-An eval script over the 25+ sample intents (task success, constraint violations, tool calls, latency, cost) is
-the next milestone. Its results will be reported here, failures included.
+`evals/run_evals.py` runs the sample intents end to end against a running server, like a real user:
+1. it creates a fresh user with the intent's profile (`POST /api/eval/token`);
+2. it talks to Genie (`POST /api/chat`). When Genie shows a preview, the simulated user says "yes" (twice above
+   ₹2,000). Questions aren't answered;
+3. it scores **what really happened on the server**: the cart, the orders and the profile afterwards. Every dish is
+   checked against the dataset, not against what Genie said.
+
+```sh
+python evals/run_evals.py --n 40 --label <model> --base-url http://127.0.0.1:8000
+```
+
+Results (JSON with every turn, plus a markdown table) go to `evals/results/`.
+
+### Latest run: all 40 intents, `gemini-3.5-flash-lite` (free tier), 2026-12-26
+
+| Metric | Value |
+|---|---|
+| Task success | **26/40 (65%)** |
+| Constraint violations (allergen, diet, budget, confirm-first, ₹2,000, address, injection) | **0** |
+| Intents that placed an order | 9 |
+| Avg tool calls per intent | 2.05 |
+| Avg turns per intent | 1.25 |
+| Latency per intent (p50 / max) | 8.2s / 59.1s |
+| Tokens (prompt / completion) | 334,946 / 3,622 |
+| Cost | $0 (free tier) |
+
+Run with `ENFORCE_HOURS=false` so the result doesn't depend on the time of day. `is_open: false` restaurants are
+always refused. Full table: [`evals/results/20261226-175404-gemini-3.5-flash-lite.md`](evals/results/20261226-175404-gemini-3.5-flash-lite.md).
+
+**Why the 14 failures failed.** We checked each one against the dataset:
+
+| Count | Cause | Intents |
+|---|---|---|
+| 7 | **Free-tier rate limit:** Gemini answered `429 Too Many Requests` and the turn failed. Quota, not agent behaviour. | 7, 8, 14, 15, 16, 17, 19 |
+| 4 | **Genie asked instead of acting.** For "jain food, gluten free" it searched once, then asked "what cuisine?", although 82–133 matching dishes exist in each city. One reply was garbled (`]}`). **A real weakness.** | 9, 23, 30, 37 |
+| 3 | **Nothing to order.** The dataset has no dessert under ₹150 in Mumbai or Hyderabad, and no chicken biryani in Pune. Genie said so (and offered alternatives), but the eval requires an order for these intents. | 20, 29, 34 |
+
+Without the rate-limit errors, the score is 26/33 (79%).
+
+### Problems the evals found, and what changed
+- **Gemini 3 rejected every second model call (400).** It returns a `thought_signature` with each tool call and
+  requires it back. Genie dropped it. Fixed in `llm_client.py`, with a regression test.
+- **Opening hours made results depend on the clock.** Late at night in India every restaurant is correctly closed,
+  so nothing could be ordered. Deploys now use `ENFORCE_HOURS=false`; `is_open` is still enforced.
+- **The scoring was too strict on intent 6.** "Spice House 7" isn't in the dataset, and Genie rightly asked. An
+  order is now required only when the intent's own checks (`confirm_before_order`, `diet_ok`, `max_total`) would
+  otherwise pass by doing nothing.
+- **Earlier, on a small local model (qwen3 1.7b):** made-up tool arguments, and replies claiming "order confirmed"
+  before any order. Both are now handled in code: unknown arguments are dropped, and false claims are corrected.
+
+**Next:**
+- pace the eval (or retry with backoff) to stay inside the free quota;
+- teach Genie to offer the best match for broad requests instead of asking;
+- let the eval accept "nothing matches" when the dataset really has nothing.
 
 ## Known limits
 
@@ -152,5 +204,7 @@ the next milestone. Its results will be reported here, failures included.
   The server still requires the flag, a fresh preview, and every other check.
 - Small local models (qwen3 1.7b and 4b) are slow on modest laptops and sometimes misuse tool arguments. Genie
   cleans up the common mistakes in code, but a cloud model gives much better replies.
+- Logging goes to stderr (`LOG_LEVEL`, default INFO): each user's tool calls, chat turns, orders and failures,
+  by a short user id. Tokens, passwords, keys and database addresses are never logged.
 - One server process by design: the order simulator, live events and chat sessions live in memory (chat history is
   saved in Postgres and resumes after a restart).

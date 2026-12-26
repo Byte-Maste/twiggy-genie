@@ -60,3 +60,14 @@ def test_tool_calls_are_rebuilt_from_fragments():
         ("call_a", "search_restaurants", '{"max_price": 300}')
     assert second.function.name == "view_cart" and second.id == "call_1"
     assert first.model_dump()["function"]["name"] == "search_restaurants"
+
+
+def test_provider_extras_on_tool_calls_are_kept():
+    # Gemini 3 sends a thought_signature with each tool call and requires it back in the next request.
+    signature = {"google": {"thought_signature": "abc123"}}
+    piece = NS(index=0, id="call_g", function=NS(name="view_cart", arguments="{}"), extra_content=signature)
+    chunk = NS(usage=None, choices=[NS(delta=NS(content=None, tool_calls=[piece]))])
+    reply, _ = collect([chunk])
+    assert reply.tool_calls[0].model_dump()["extra_content"] == signature
+    plain, _ = collect([tool_chunk(0, id="call_o", name="view_cart", arguments="{}")])
+    assert "extra_content" not in plain.tool_calls[0].model_dump()  # other providers: unchanged shape

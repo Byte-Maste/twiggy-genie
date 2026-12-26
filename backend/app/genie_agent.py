@@ -8,6 +8,7 @@
 #             4. return the reply plus a trace of every tool call
 
 import json
+import logging
 import re
 import time
 from collections.abc import Awaitable, Callable
@@ -16,8 +17,11 @@ from dataclasses import asdict, dataclass, field
 from app.ask_or_act import clarification_note
 from app.genie_prompt import compact, system_prompt
 from app.llm_client import LLM
+from app.logging_config import clip
 from app.mcp_client import TwiggyMCPClient
 from app.order_guard import OrderGate
+
+log = logging.getLogger("twiggy.genie")
 
 # Safety limit: the most model rounds for ONE user message
 MAX_STEPS = 8
@@ -157,6 +161,7 @@ class GenieSession:
         self.tool_params: dict[str, set[str]] = {}
         self.profile: dict = {}
         self.last_preview: dict | None = None
+        self.who = "user=- convo=-"  # set by the agent worker, so log lines say whose chat this is
         self.cart: dict = {}
 
     # Open the MCP connection once for the whole conversation, and load the user's profile.
@@ -200,14 +205,19 @@ class GenieSession:
         if name == "place_order":
             allowed, reason, args = self.gate.check_place(args, self.turn_no, user_text)
             if not allowed:
+                log.warning("%s GUARD blocked place_order: %s", self.who, reason)
                 return False, f"GATE_BLOCKED: {reason}", args
             return (*await self.mcp.call(name, args), args)
 
         if name not in self.tool_names:
+            log.warning("%s model asked for an unknown tool: %s", self.who, name)
             return False, f"UNKNOWN_TOOL: {name}", args
 
         if name == "search_restaurants":
-            args = normalize_search_args(args, user_text)
+            cleaned = normalize_search_args(args, user_text)
+            if {k: v for k, v in cleaned.items() if k != "limit"} != {k: v for k, v in args.items() if k != "limit"}:
+                log.info("%s cleaned search args %s -> %s", self.who, clip(args), clip(cleaned))
+            args = cleaned
         args = self.keep_known_arguments(name, args)
         return (*await self.mcp.call(name, args), args)
 
@@ -215,6 +225,9 @@ class GenieSession:
     # Drop anything the tool's schema doesn't declare, instead of failing the call.
     def keep_known_arguments(self, name: str, args: dict) -> dict:
         allowed = set(self.tool_params.get(name, set()))
+        dropped = sorted(set(args) - allowed)
+        if dropped:
+            log.info("%s dropped made-up arguments for %s: %s", self.who, name, dropped)
         return {k: v for k, v in args.items() if k in allowed}
 
     # Keep the guard and the cart in step with what the tool just did.
@@ -234,6 +247,7 @@ class GenieSession:
     def ensure_honest_reply(self, reply: str, trace: list[TraceStep]) -> str:
         placed = any(step.tool == "place_order" and step.ok for step in trace)
         if not placed and CLAIMS_ORDER_PLACED.search(reply):
+            log.warning("%s corrected a reply that claimed an order was placed | %s", self.who, clip(reply))
             return reply + "\n\n(To be clear: no order has been placed yet. I'll only place it after you say yes.)"
         return reply
 
@@ -241,6 +255,7 @@ class GenieSession:
     def ensure_preview_shown(self, reply: str) -> str:
         preview = self.last_preview
         if preview and self.gate.shown_in_turn == self.turn_no and f"₹{preview['total']}" not in reply:
+            log.info("%s model didn't show the preview; added it in code", self.who)
             return f"{format_preview(preview)}\n{reply}".strip()
         return reply
 
@@ -270,6 +285,8 @@ class GenieSession:
                                         on_text=lambda text: send({"type": "token", "text": text}))
             out.llm_calls += 1
             out.prompt_tokens += reply.prompt_tokens
+            log.debug("%s model call %d: %.1fs, %d+%d tokens, %d tool call(s)", self.who, out.llm_calls,
+                      reply.latency_s, reply.prompt_tokens, reply.completion_tokens, len(reply.tool_calls))
             out.completion_tokens += reply.completion_tokens
 
             if not reply.tool_calls:
@@ -282,6 +299,7 @@ class GenieSession:
                 await self.handle_tool_call(tool_call, user_text, out, send)
         else:
             # Ran out of steps: the model never gave a final answer.
+            log.warning("%s hit the %d-step limit without a final answer", self.who, MAX_STEPS)
             out.reply = "I'm taking too many steps on this. Could you tell me a bit more specifically what you'd like?"
 
         out.reply = self.ensure_honest_reply(out.reply, out.trace)

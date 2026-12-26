@@ -4,6 +4,7 @@
 # One worker process only: the simulator, the SSE events and the chat sessions live in this process.
 
 import contextlib
+import logging
 from collections.abc import AsyncIterator
 
 from fastapi import FastAPI, Request
@@ -15,8 +16,11 @@ from fastmcp.utilities.lifespan import combine_lifespans
 from app import api_tokens, auth, cart, catalog, chat, config, database, eval_token, orders, profile
 from app.agent_worker import AgentPool
 from app.errors import AppError
+from app.logging_config import setup_logging, short_id
 from app.mcp_server import build_mcp
 from app.order_simulator import OrderSimulator
+
+api_log = logging.getLogger("twiggy.api")
 
 ROUTERS = [auth.router, profile.router, api_tokens.router, eval_token.router,
            catalog.router, cart.router, orders.router, chat.router]
@@ -27,6 +31,7 @@ def create_app(settings: config.Settings | None = None) -> FastAPI:
     if settings is not None:
         config.configure(settings)
     s = config.settings()
+    setup_logging(s.log_level)
 
     mcp_app = build_mcp().http_app(path="/mcp")
     simulator = OrderSimulator()
@@ -63,14 +68,21 @@ def create_app(settings: config.Settings | None = None) -> FastAPI:
 
     # Our errors become {"code", "message", "details"} with the right HTTP status.
     @app.exception_handler(AppError)
-    async def app_error(_req: Request, e: AppError) -> JSONResponse:
+    async def app_error(req: Request, e: AppError) -> JSONResponse:
+        # Refusals and bad requests are normal traffic (INFO); auth failures and server-side problems are warnings.
+        level = logging.WARNING if e.status in (401, 429) or e.status >= 500 else logging.INFO
+        who = short_id(getattr(req.state, "user_id", None))
+        api_log.log(level, "user=%s %s %s -> %d %s | %s", who, req.method, req.url.path, e.status, e.code,
+                    e.message[:160])
         headers = {"WWW-Authenticate": "Bearer"} if e.status == 401 else None
         return JSONResponse({"code": e.code, "message": e.message, "details": e.details},
                             status_code=e.status, headers=headers)
 
     # Bad input (wrong types, out of range) uses the same error shape.
     @app.exception_handler(RequestValidationError)
-    async def validation_error(_req: Request, e: RequestValidationError) -> JSONResponse:
+    async def validation_error(req: Request, e: RequestValidationError) -> JSONResponse:
+        fields = ", ".join(".".join(str(x) for x in err.get("loc", [])) for err in e.errors())
+        api_log.info("%s %s -> 422 VALIDATION_ERROR | bad fields: %s", req.method, req.url.path, fields[:160])
         return JSONResponse({"code": "VALIDATION_ERROR", "message": "Invalid request",
                              "details": e.errors()}, status_code=422)
 

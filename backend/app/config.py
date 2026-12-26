@@ -35,6 +35,8 @@ class Settings(BaseSettings):
     agent_max_conversations_per_user: int = Field(default=3, ge=1)
     agent_turn_timeout_seconds: float = Field(default=600, gt=0)
 
+    log_level: str = "INFO"  # DEBUG shows more (each model call); WARNING shows only problems
+
     self_url: str = "http://127.0.0.1:8000"
     data_dir: Path = REPO_ROOT / "data"
     web_dist_dir: Path = REPO_ROOT / "web" / "dist"  # the built React app, served at /app

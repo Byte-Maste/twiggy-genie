@@ -1,6 +1,7 @@
 # Auth: sign-up, login, logout, and working out who is calling.
 # A user's identity only ever comes from a verified token, never from a request body.
 
+import logging
 from dataclasses import dataclass
 from uuid import UUID, uuid4
 
@@ -12,10 +13,13 @@ from app.allergens import normalize as normalize_allergens
 from app.cities import CITY_CENTERS, normalize_city
 from app.config import settings
 from app.errors import AppError, unauthorized
+from app.logging_config import mask_email, short_id
 from app.schemas import LoginIn, ProfileIn, SessionOut, SignupIn
 from app.security import (
     API_TOKEN_PREFIX, decode_session_jwt, encode_session_jwt, hash_password, hash_token, verify_password,
 )
+
+log = logging.getLogger("twiggy.auth")
 
 
 # The caller. session_id is set for web logins and None for MCP API tokens.
@@ -50,7 +54,10 @@ async def create_user(conn: asyncpg.Connection, email: str, password: str, profi
             email.lower(), hash_password(password),
         )
     except asyncpg.UniqueViolationError:
+        log.info("signup refused: %s already has an account", mask_email(email))
         raise AppError("EMAIL_TAKEN", "An account with this email already exists", 409) from None
+    log.info("user=%s created: diet=%s allergens=%s city=%s budget=₹%d", short_id(user_id), fields["diet"],
+             fields["allergens"] or "none", fields["city"], fields["default_budget"])
 
     await conn.execute(
         """INSERT INTO profiles (user_id, name, address_text, lat, lng, city, diet, allergens, default_budget)
@@ -84,13 +91,16 @@ async def login(email: str, password: str) -> SessionOut:
     async with database.transaction() as conn:
         row = await conn.fetchrow("SELECT id, password_hash FROM users WHERE email = $1", email.lower())
         if row is None or not verify_password(row["password_hash"], password):
+            log.warning("login FAILED for %s", mask_email(email))
             raise AppError("INVALID_CREDENTIALS", "Email or password is incorrect", 401)
+        log.info("user=%s logged in", short_id(row["id"]))
         return await new_session(conn, row["id"])
 
 
 # Logout really revokes the session, so the same token stops working.
 async def logout(user: CurrentUser) -> None:
     if user.session_id is not None:
+        log.info("user=%s logged out", short_id(user.id))
         await database.pool().execute(
             "UPDATE sessions SET revoked_at = now() WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL",
             user.session_id, user.id,
@@ -135,6 +145,7 @@ async def current_user(request: Request) -> CurrentUser:
     user = await authenticate(bearer_token(request))
     if user is None:
         raise unauthorized()
+    request.state.user_id = user.id  # so error log lines can say whose request it was
     return user
 
 

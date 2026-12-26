@@ -3,6 +3,7 @@
 # Run from backend/:  python -m app.migrate
 
 import asyncio
+import logging
 from pathlib import Path
 
 import asyncpg
@@ -35,9 +36,12 @@ async def migrate(dsn: str) -> list[str]:
 # Command line: use the DATABASE_URL from .env.
 def main() -> None:
     from app.config import settings
+    from app.logging_config import setup_logging
 
+    setup_logging(settings().log_level)
     applied = asyncio.run(migrate(settings().database_url))
-    print(f"Applied {len(applied)} migration(s): {', '.join(applied) or 'none pending'}")
+    logging.getLogger("twiggy.migrate").info("Applied %d migration(s): %s", len(applied),
+                                               ", ".join(applied) or "none pending")
 
 
 if __name__ == "__main__":

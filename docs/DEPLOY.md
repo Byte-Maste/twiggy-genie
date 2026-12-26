@@ -39,7 +39,9 @@ Open http://127.0.0.1:8000. It redirects to the web app at `/app/`. The MCP endp
 
 1. **Neon:** create a database and copy its connection string. It looks like `postgresql://USER:PASS@HOST/DB?sslmode=require`; asyncpg understands `sslmode`.
 2. **Render:**
-   - New **Web Service** from the GitHub repo. Runtime: **Docker** (uses this `Dockerfile`).
+   - Quickest: **New → Blueprint** and pick this repo. `render.yaml` sets up the Docker web service, the health
+     check, `EVAL_TOKEN_ENABLED`, and a generated `JWT_SECRET`. You only paste `DATABASE_URL` and the three `LLM_*` values.
+   - Or by hand: New **Web Service** from the GitHub repo. Runtime: **Docker** (uses this `Dockerfile`).
    - Pick an **always-on** instance. The free tier sleeps, which pauses the order simulator and drops chat sessions.
    - Health check path: `/api/health`.
 3. **Environment variables:**

@@ -24,8 +24,9 @@ from uuid import UUID
 from app import chat_history
 from app.errors import AppError, not_found
 from app.genie_agent import GenieSession
+from app.logging_config import clip, short_id
 
-log = logging.getLogger("twiggy.agent_worker")
+log = logging.getLogger("twiggy.chat")
 
 SessionFactory = Callable[[str], GenieSession]
 DONE, ERROR = "done", "error"
@@ -109,8 +110,10 @@ class AgentPool:
         await self.make_room(user_id)
         convo = Conversation(id="conv_" + secrets.token_urlsafe(12), user_id=user_id,
                              session=self.session_factory(mcp_token))
+        convo.session.who = f"user={short_id(user_id)} convo={convo.id}"
         await chat_history.create_conversation(convo.id, user_id)
         self.conversations[convo.id] = convo
+        log.info("user=%s convo=%s new conversation (open now: %d)", short_id(user_id), convo.id, len(self.conversations))
         return convo
 
     # Rebuild a conversation that is no longer in memory, from its saved messages.
@@ -123,8 +126,11 @@ class AgentPool:
         session = self.session_factory(mcp_token)
         session.history = history
         session.turn_no = sum(1 for m in history if m["role"] == "user")
+        session.who = f"user={short_id(user_id)} convo={conversation_id}"
         convo = Conversation(id=conversation_id, user_id=user_id, session=session, saved_count=len(history))
         self.conversations[conversation_id] = convo
+        log.info("user=%s convo=%s resumed from Postgres (%d saved messages)", short_id(user_id), conversation_id,
+                 len(history))
         return convo
 
     # Make space before opening another conversation: first under the user's own cap, then the global one.
@@ -141,8 +147,11 @@ class AgentPool:
     async def evict_oldest_idle(self, candidates: list[Conversation], code: str, message: str, status: int) -> None:
         idle = [c for c in candidates if not c.busy]
         if not idle:
+            log.warning("pool full: refused a new conversation code=%s", code)
             raise AppError(code, message, status)
-        await self.close(min(idle, key=lambda c: c.last_used))
+        oldest = min(idle, key=lambda c: c.last_used)
+        log.info("user=%s convo=%s closed to make room (%s)", short_id(oldest.user_id), oldest.id, code)
+        await self.close(oldest)
 
     # The user ended the chat: mark it ended in Postgres and close it.
     async def end(self, user_id: UUID, conversation_id: str) -> None:
@@ -155,6 +164,7 @@ class AgentPool:
             raise not_found("Conversation")
         if convo is not None:
             await self.close(convo)
+        log.info("user=%s convo=%s ended by the user", short_id(user_id), conversation_id)
 
     # ---------- running turns ----------
 
@@ -166,8 +176,11 @@ class AgentPool:
         try:
             self.queue.put_nowait(Job(convo, text, events))
         except asyncio.QueueFull:
+            log.warning("user=%s convo=%s refused: queue full (%d waiting)", short_id(convo.user_id), convo.id,
+                        self.queue.qsize())
             raise AppError("AGENT_BUSY", "Genie is busy with other users. Please try again in a moment.", 503) from None
         convo.busy = True
+        log.info("user=%s convo=%s message: %s", short_id(convo.user_id), convo.id, clip(text))
         convo.last_used = time.monotonic()
         return events
 
@@ -184,7 +197,7 @@ class AgentPool:
             except asyncio.TimeoutError:
                 await self.report_error(job, "AGENT_TIMEOUT", "Genie took too long.")
             except Exception as e:
-                log.exception("agent worker %s failed", n)
+                log.exception("user=%s convo=%s turn crashed in worker %s", short_id(convo.user_id), convo.id, n)
                 await self.report_error(job, "AGENT_ERROR", str(e)[:300])
             finally:
                 convo.busy = False
@@ -213,10 +226,18 @@ class AgentPool:
         history = convo.session.history
         await chat_history.save_messages(convo.id, history[convo.saved_count:])
         convo.saved_count = len(history)
+
+        failed = [step.tool for step in result.trace if not step.ok]
+        log.info("user=%s convo=%s reply in %.1fs: %d model call(s), tools=[%s]%s | %s",
+                 short_id(convo.user_id), convo.id, result.latency_s, result.llm_calls,
+                 ", ".join(step.tool for step in result.trace),
+                 f" FAILED=[{', '.join(failed)}]" if failed else "", clip(result.reply))
         return result
 
     # Tell the caller, and keep an honest record in the chat history.
     async def report_error(self, job: Job, code: str, message: str) -> None:
+        log.warning("user=%s convo=%s turn FAILED code=%s | %s", short_id(job.convo.user_id), job.convo.id, code,
+                    clip(message))
         with contextlib.suppress(Exception):
             await chat_history.save_error(job.convo.id, code, message)
         await job.events.put({"type": ERROR, "code": code, "message": message})
@@ -228,6 +249,8 @@ class AgentPool:
             await asyncio.sleep(interval)
             cutoff = time.monotonic() - self.idle_seconds
             for convo in [c for c in self.conversations.values() if not c.busy and c.last_used < cutoff]:
+                log.info("user=%s convo=%s closed after %ds idle (can resume)", short_id(convo.user_id), convo.id,
+                         self.idle_seconds)
                 await self.close(convo)
 
     # Numbers for /api/health: workers, open chats, queue length, turns running and done.

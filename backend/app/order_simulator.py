@@ -57,6 +57,7 @@ async def advance_order(order_id: UUID, now: datetime, speed: float) -> list[dic
             await conn.execute("INSERT INTO order_events (order_id, status, at) VALUES ($1, $2, $3)",
                                order_id, nxt, due)
             moved.append({"status": nxt, "at": due.isoformat()})
+            log.info("order=%s %s -> %s", str(order_id)[:8], status, nxt)
             status, changed = nxt, due
 
     # Tell live listeners only after the transaction has committed.

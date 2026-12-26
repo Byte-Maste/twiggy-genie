@@ -2,6 +2,7 @@
 # Body {"diet", "allergens", "city", "budget"} -> a brand new user with that profile -> {"token": "..."}.
 # The token works as the MCP bearer token.
 
+import logging
 import secrets
 from uuid import uuid4
 
@@ -12,9 +13,11 @@ from app.api_tokens import create_token
 from app.auth import client_ip, create_user
 from app.config import settings
 from app.errors import not_found
+from app.logging_config import short_id
 from app.schemas import EvalTokenIn, EvalTokenOut, ProfileIn
 
 router = APIRouter(prefix="/eval", tags=["eval"])
+log = logging.getLogger("twiggy.auth")
 
 
 # POST /api/eval/token: a fresh user with this profile, and its MCP token, created in one transaction.
@@ -35,4 +38,5 @@ async def eval_token(body: EvalTokenIn, request: Request) -> EvalTokenOut:
             conn, f"eval+{uuid4().hex}@eval.twiggy.local", secrets.token_urlsafe(24), profile
         )
         created = await create_token(user_id, "eval", conn)
+    log.info("user=%s eval token issued (from %s)", short_id(user_id), client_ip(request))
     return EvalTokenOut(token=created.token)

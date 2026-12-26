@@ -3,6 +3,7 @@
 # Run from backend/:  python -m app.seed
 
 import asyncio
+import logging
 import json
 from pathlib import Path
 
@@ -55,9 +56,11 @@ async def seed(dsn: str, data_dir: Path) -> dict[str, int]:
 # Command line: use the DATABASE_URL and data folder from .env.
 def main() -> None:
     from app.config import settings
+    from app.logging_config import setup_logging
 
     s = settings()
-    print("Seeded:", asyncio.run(seed(s.database_url, s.data_dir)))
+    setup_logging(s.log_level)
+    logging.getLogger("twiggy.seed").info("Seeded: %s", asyncio.run(seed(s.database_url, s.data_dir)))
 
 
 if __name__ == "__main__":
