@@ -6,7 +6,9 @@ services:
     name: twiggy-genie
     runtime: docker
     region: singapore          # closest Render region to India
-    plan: starter              # always on: the free plan sleeps, which pauses the order simulator and chats
+    plan: free                 # free plans sleep after ~15 min idle; the app's keep-alive (keep_alive.py)
+                               # pings its own RENDER_EXTERNAL_URL every 10 min so it stays awake.
+                               # Switch to `starter` for an always-on paid instance (no keep-alive needed).
     healthCheckPath: /api/health
     autoDeploy: true
     envVars:

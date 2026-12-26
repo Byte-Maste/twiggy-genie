@@ -3,16 +3,24 @@
 # Replies are STREAMED: text is passed on piece by piece as it arrives (on_text), and tool calls,
 # which also arrive in pieces, are put back together before they are returned.
 
+import asyncio
+import logging
 import re
 import time
 from collections.abc import AsyncIterable, Awaitable, Callable
 from dataclasses import dataclass, field
 
-from openai import NOT_GIVEN, AsyncOpenAI
+from openai import NOT_GIVEN, APIStatusError, AsyncOpenAI, RateLimitError
 
 from app.config import settings
 
 THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL)
+# Busy or rate-limited: wait and try again. Gemini says how long in its 429 reply ("retryDelay": "17s").
+RETRY_STATUSES = {429, 500, 502, 503, 504}
+MAX_ATTEMPTS = 5
+MAX_WAIT_SECONDS = 60
+RETRY_DELAY = re.compile(r"retryDelay['\"]?\s*[:=]\s*['\"]?(\d+(?:\.\d+)?)s")
+log = logging.getLogger("twiggy.llm")
 TextCallback = Callable[[str], Awaitable[None]]
 
 
@@ -106,7 +114,9 @@ class LLM:
         s = settings()
         self.model = s.llm_model
         self.is_ollama = "11434" in s.llm_base_url or "ollama" in s.llm_base_url
-        self.client = AsyncOpenAI(base_url=s.llm_base_url, api_key=s.llm_api_key, timeout=180)
+        # Our own retry loop below waits as long as the provider asks; the SDK's quick retries would only
+        # burn the per-minute quota faster, so they are turned off.
+        self.client = AsyncOpenAI(base_url=s.llm_base_url, api_key=s.llm_api_key, timeout=180, max_retries=0)
 
     # Send the conversation and the tools; stream the text to on_text; return the full reply.
     async def chat(self, messages: list[dict], tools: list[dict], on_text: TextCallback | None = None) -> LLMReply:
@@ -114,11 +124,33 @@ class LLM:
         extra = {"think": False, "options": {"num_ctx": 8192}} if self.is_ollama else None
 
         started = time.perf_counter()
-        stream = await self.client.chat.completions.create(
-            model=self.model, messages=messages,
-            tools=tools or NOT_GIVEN, tool_choice="auto" if tools else NOT_GIVEN,  # no tools = plain answer
-            temperature=0.2, stream=True, stream_options={"include_usage": True}, extra_body=extra,
-        )
+        stream = await self.start_stream(messages, tools, extra)
         reply = await collect_stream(stream, on_text)
         reply.latency_s = time.perf_counter() - started
         return reply
+
+    # Open the streamed reply. If the provider is rate-limited or busy (429/5xx), wait and try again:
+    # as long as it asks (retryDelay), otherwise 5s, 10s, 20s, 40s. Nothing has been streamed yet, so a retry is safe.
+    async def start_stream(self, messages: list[dict], tools: list[dict], extra: dict | None):
+        for attempt in range(1, MAX_ATTEMPTS + 1):
+            try:
+                return await self.client.chat.completions.create(
+                    model=self.model, messages=messages,
+                    tools=tools or NOT_GIVEN, tool_choice="auto" if tools else NOT_GIVEN,  # no tools = plain answer
+                    temperature=0.2, stream=True, stream_options={"include_usage": True}, extra_body=extra,
+                )
+            except APIStatusError as e:
+                if e.status_code not in RETRY_STATUSES or attempt == MAX_ATTEMPTS:
+                    raise
+                wait = retry_wait(e, attempt)
+                log.warning("model %s answered %d (%s); waiting %.0fs before try %d of %d", self.model,
+                            e.status_code, "rate limit" if isinstance(e, RateLimitError) else "busy", wait,
+                            attempt + 1, MAX_ATTEMPTS)
+                await asyncio.sleep(wait)
+
+
+# How long to wait before the next try: the provider's own retryDelay if it gave one, else doubling from 5s.
+def retry_wait(error: Exception, attempt: int) -> float:
+    match = RETRY_DELAY.search(str(getattr(error, "body", "")) + str(error))
+    asked = float(match.group(1)) + 1 if match else 5 * 2 ** (attempt - 1)
+    return min(asked, MAX_WAIT_SECONDS)

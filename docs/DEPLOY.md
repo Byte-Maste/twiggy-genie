@@ -42,7 +42,10 @@ Open http://127.0.0.1:8000. It redirects to the web app at `/app/`. The MCP endp
    - Quickest: **New → Blueprint** and pick this repo. `render.yaml` sets up the Docker web service, the health
      check, `EVAL_TOKEN_ENABLED`, and a generated `JWT_SECRET`. You only paste `DATABASE_URL` and the three `LLM_*` values.
    - Or by hand: New **Web Service** from the GitHub repo. Runtime: **Docker** (uses this `Dockerfile`).
-   - Pick an **always-on** instance. The free tier sleeps, which pauses the order simulator and drops chat sessions.
+   - **Free plan is fine:** a free web service sleeps after ~15 minutes without traffic, so the app keeps itself
+     awake: `keep_alive.py` calls its own public `/api/health` every 10 minutes (Render provides the URL in
+     `RENDER_EXTERNAL_URL`; nothing to set). One service running all month fits Render's 750 free hours.
+     Look for `keep-alive on` and `keep-alive ping -> 200` in the logs. A paid `starter` instance never sleeps.
    - Health check path: `/api/health`.
 3. **Environment variables:**
 

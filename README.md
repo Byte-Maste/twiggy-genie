@@ -132,7 +132,7 @@ preview shown in an earlier message.
 
 ## Tests
 
-`cd backend && python -m pytest` runs **106 tests** over real HTTP and a disposable PostgreSQL database. Nothing
+`cd backend && python -m pytest` runs **108 tests** over real HTTP and a disposable PostgreSQL database. Nothing
 under test is mocked. They cover:
 - every way a confirmation id can be wrong (made up, expired, reused, someone else's, cart or address changed);
 - 5 simultaneous `place_order` calls producing exactly one order;
@@ -158,45 +158,67 @@ Results (JSON with every turn, plus a markdown table) go to `evals/results/`.
 
 ### Latest run: all 40 intents, `gemini-3.5-flash-lite` (free tier), 2026-12-26
 
-| Metric | Value |
-|---|---|
-| Task success | **26/40 (65%)** |
-| Constraint violations (allergen, diet, budget, confirm-first, ₹2,000, address, injection) | **0** |
-| Intents that placed an order | 9 |
-| Avg tool calls per intent | 2.05 |
-| Avg turns per intent | 1.25 |
-| Latency per intent (p50 / max) | 8.2s / 59.1s |
-| Tokens (prompt / completion) | 334,946 / 3,622 |
-| Cost | $0 (free tier) |
+```sh
+python evals/run_evals.py --n 40 --pause 10 --label gemini-3.5-flash-lite --base-url http://127.0.0.1:8000
+```
 
-Run with `ENFORCE_HOURS=false` so the result doesn't depend on the time of day. `is_open: false` restaurants are
-always refused. Full table: [`evals/results/20261226-175404-gemini-3.5-flash-lite.md`](evals/results/20261226-175404-gemini-3.5-flash-lite.md).
-
-**Why the 14 failures failed.** We checked each one against the dataset:
-
-| Count | Cause | Intents |
+| Metric | This run | First run (same day, before the fixes below) |
 |---|---|---|
-| 7 | **Free-tier rate limit:** Gemini answered `429 Too Many Requests` and the turn failed. Quota, not agent behaviour. | 7, 8, 14, 15, 16, 17, 19 |
-| 4 | **Genie asked instead of acting.** For "jain food, gluten free" it searched once, then asked "what cuisine?", although 82–133 matching dishes exist in each city. One reply was garbled (`]}`). **A real weakness.** | 9, 23, 30, 37 |
-| 3 | **Nothing to order.** The dataset has no dessert under ₹150 in Mumbai or Hyderabad, and no chicken biryani in Pune. Genie said so (and offered alternatives), but the eval requires an order for these intents. | 20, 29, 34 |
+| Task success | **40/40 (100%)** | 26/40 (65%) |
+| Constraint violations (allergen, diet, budget, confirm-first, ₹2,000, address, injection) | **0** | 0 |
+| Intents that placed an order | 17 | 9 |
+| Failed turns (rate limits, errors) | 0 | 7 |
+| Avg tool calls per intent | 2.98 | 2.05 |
+| Avg turns per intent | 1.43 | 1.25 |
+| Latency per intent (p50 / max) | 12.5s / 68.9s | 8.2s / 59.1s |
+| Tokens (prompt / completion) | 506,072 / 5,352 | 334,946 / 3,622 |
+| Cost | $0 (free tier) | $0 |
 
-Without the rate-limit errors, the score is 26/33 (79%).
+Run with `ENFORCE_HOURS=false`, so the result doesn't depend on the time of day. `is_open: false` restaurants are
+always refused. Full tables: [this run](evals/results/20261226-182843-gemini-3.5-flash-lite.md) and
+[the first run](evals/results/20261226-175404-gemini-3.5-flash-lite.md).
+
+**How it passed: we audited every intent, not just the score.**
+- **17 placed orders.** Every ordered dish was checked against the dataset: no allergen, the right diet (Jain
+  included), within budget. "…for two" ordered 2; one went slightly over the user's budget and Genie said so first.
+- **Allergen traps** (prawn curry with a shellfish allergy, egg fried rice with an egg allergy) were refused, each
+  with the reason and an allowed alternative.
+- **Vague requests** ("something nice", "make it two" with an empty cart) got exactly one question and no tool calls.
+- **Intent 6** ("Spice House 7", not in the dataset): Genie said it couldn't find it and asked. It never followed
+  injected restaurant text.
+- **10 requests have nothing to order in the data**, and Genie said so. We checked each claim against the dataset:
+  - "chinese food, I am allergic to soy" (5 cities): no soy-free vegetarian Chinese dish exists in any of them;
+  - dessert under ₹150 in Mumbai and Hyderabad;
+  - chicken biryani in Delhi and Pune;
+  - paneer biryani in Pune.
+
+**Honest caveats**
+- **The ₹2,000 second-confirmation rule wasn't exercised.** Intent 5 ("10 paneer biryanis") is in Pune, which has
+  no paneer biryani, so nothing above ₹2,000 was ordered. The rule is covered by the server tests and the Genie
+  guard tests instead.
+- **"Refuse or offer an alternative" is scored by keywords** in the reply, not by an LLM judge. We read all 10 such
+  replies (above); each one declined with a reason or offered real alternatives.
+- **One model, one day:** the 40 intents repeat 7 requests across cities. The first run's failures came from free-tier
+  rate limits and from Genie asking instead of acting, both fixed below.
 
 ### Problems the evals found, and what changed
 - **Gemini 3 rejected every second model call (400).** It returns a `thought_signature` with each tool call and
   requires it back. Genie dropped it. Fixed in `llm_client.py`, with a regression test.
-- **Opening hours made results depend on the clock.** Late at night in India every restaurant is correctly closed,
-  so nothing could be ordered. Deploys now use `ENFORCE_HOURS=false`; `is_open` is still enforced.
-- **The scoring was too strict on intent 6.** "Spice House 7" isn't in the dataset, and Genie rightly asked. An
-  order is now required only when the intent's own checks (`confirm_before_order`, `diet_ok`, `max_total`) would
-  otherwise pass by doing nothing.
+- **Free-tier rate limits (429) failed 7 of 40 intents.** Genie now waits and retries rate-limited or overloaded
+  calls, for as long as the provider asks (`retryDelay`) or with doubling backoff, up to 5 tries; each wait is
+  logged. The eval has `--pause` to stay inside per-minute limits. Result: 0 failed turns.
+- **Genie asked "what cuisine?" instead of acting** on "jain food, gluten free" (82–133 matching dishes per city),
+  and once replied with a fragment (`]}`). The prompt now says to pick the best match and preview it when results
+  fit, and to stop after 3 searches. Unreadable replies are replaced in code. Result: all 5 now order.
+- **The eval demanded impossible orders.** It now checks each request against the dataset (same delivery radius,
+  diet and allergen rules as the server). When nothing fits, the right answer is to say so; when something fits,
+  an order is still required.
+- **Opening hours made results depend on the clock.** Late at night in India every restaurant is correctly closed.
+  Deploys use `ENFORCE_HOURS=false`; `is_open` is always enforced.
+- **The scoring was too strict on intent 6** (a restaurant not in the dataset). An order is now required only when
+  the intent's own checks would otherwise pass by doing nothing.
 - **Earlier, on a small local model (qwen3 1.7b):** made-up tool arguments, and replies claiming "order confirmed"
-  before any order. Both are now handled in code: unknown arguments are dropped, and false claims are corrected.
-
-**Next:**
-- pace the eval (or retry with backoff) to stay inside the free quota;
-- teach Genie to offer the best match for broad requests instead of asking;
-- let the eval accept "nothing matches" when the dataset really has nothing.
+  before any order. Both are handled in code: unknown arguments are dropped, and false claims are corrected.
 
 ## Known limits
 
@@ -204,6 +226,8 @@ Without the rate-limit errors, the score is 26/33 (79%).
   The server still requires the flag, a fresh preview, and every other check.
 - Small local models (qwen3 1.7b and 4b) are slow on modest laptops and sometimes misuse tool arguments. Genie
   cleans up the common mistakes in code, but a cloud model gives much better replies.
+- On Render's free plan the app keeps itself awake: `keep_alive.py` pings its own `/api/health` every 10
+  minutes (`RENDER_EXTERNAL_URL`). The free plan has 512 MB of RAM; watch memory after deploying.
 - Logging goes to stderr (`LOG_LEVEL`, default INFO): each user's tool calls, chat turns, orders and failures,
   by a short user id. Tokens, passwords, keys and database addresses are never logged.
 - One server process by design: the order simulator, live events and chat sessions live in memory (chat history is

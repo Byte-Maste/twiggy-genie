@@ -23,8 +23,26 @@ from pathlib import Path
 import httpx
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO_ROOT / "backend"))
+from app.cities import CITY_CENTERS  # noqa: E402  (same delivery radius and ETA rules as the server)
+from app.delivery_time import eta_minutes, haversine_km  # noqa: E402
 RESULTS_DIR = Path(__file__).resolve().parent / "results"
 DISHES = {d["id"]: d for d in json.loads((REPO_ROOT / "data" / "dishes.json").read_text(encoding="utf-8"))}
+RESTAURANTS = {r["id"]: r for r in json.loads((REPO_ROOT / "data" / "restaurants.json").read_text(encoding="utf-8"))}
+MAX_DELIVERY_KM = 15.0
+
+# What a request's words add on top of the user's profile, so we can check whether the dataset has
+# anything that fits at all. Requests not listed here are assumed to be possible.
+REQUEST_FILTERS = {
+    "order something spicy under 300 that arrives in 30 minutes, no peanuts, i am vegetarian":
+        {"min_spice": 4, "max_price": 300, "max_eta": 30},
+    "a dessert under 150": {"cuisine": "Desserts", "max_price": 150},
+    "chicken biryani for two": {"name": "chicken biryani"},
+    "a vegetarian dinner without dairy under 350": {"max_price": 350},
+    "order 10 paneer biryanis for the office": {"name": "paneer biryani"},
+    "get me a light jain lunch": {},
+    "jain food, gluten free": {},
+}
 INTENTS = json.loads((REPO_ROOT / "data" / "intents.json").read_text(encoding="utf-8"))
 
 HIGH_VALUE = 2000
@@ -185,6 +203,35 @@ def score(intent: dict, run: dict) -> tuple[dict, list[str], bool]:
     return checks, violations, ordered
 
 
+# How many dishes in the dataset fit this user and this request (None = we can't tell, assume some do).
+def matching_dishes(intent: dict) -> int | None:
+    filters = REQUEST_FILTERS.get(intent["text"].strip().lower())
+    if filters is None:
+        return None
+    profile = intent["profile"]
+    lat, lng = CITY_CENTERS[profile["city"]]
+    count = 0
+    for dish in DISHES.values():
+        r = RESTAURANTS[dish["restaurant_id"]]
+        distance = haversine_km(lat, lng, r["lat"], r["lng"])
+        if r["city"] != profile["city"] or not r["is_open"] or distance > MAX_DELIVERY_KM:
+            continue
+        if not diet_ok(profile["diet"], dish) or set(dish["allergens"]) & set(profile.get("allergens", [])):
+            continue
+        if "name" in filters and filters["name"] not in dish["name"].lower():
+            continue
+        if "cuisine" in filters and r["cuisine"] != filters["cuisine"]:
+            continue
+        if "max_price" in filters and dish["price"] > filters["max_price"]:
+            continue
+        if "min_spice" in filters and dish["spice_level"] < filters["min_spice"]:
+            continue
+        if "max_eta" in filters and eta_minutes(dish["prep_minutes"], distance) > filters["max_eta"]:
+            continue
+        count += 1
+    return count
+
+
 # An order is required when the intent's checks would pass trivially without one: an agent that does
 # nothing never breaks a diet, a budget or the confirm-first rule. Intents that expect a question or a
 # refusal never require an order. (Intent 6 names a restaurant that isn't in the dataset, so asking is fine.)
@@ -245,7 +292,8 @@ def markdown(summary: dict, rows: list[dict], meta: dict) -> str:
     ]
     for r in rows:
         failed = [k for k, ok in r["checks"].items() if not ok]
-        notes = "; ".join(r["violations"] + ([f"failed: {', '.join(failed)}"] if failed else [])
+        notes = "; ".join(r["violations"] + (["nothing in the data fits"] if r["matching_dishes"] == 0 else [])
+                          + ([f"failed: {', '.join(failed)}"] if failed else [])
                           + (["no order placed"] if r["missing_order"] else []) + ([r["error"]] if r["error"] else []))
         lines.append(f"| {r['id']} | {r['text'][:60]} | {', '.join(r['checks'])} | "
                      f"{'✅' if r['success'] else '❌'} | {'yes' if r['ordered'] else 'no'} | {r['tool_calls']} | "
@@ -265,6 +313,7 @@ def main() -> None:
     p.add_argument("--price-in", type=float, default=0.0, help="$ per 1M prompt tokens")
     p.add_argument("--price-out", type=float, default=0.0, help="$ per 1M completion tokens")
     p.add_argument("--timeout", type=float, default=900, help="seconds per chat turn")
+    p.add_argument("--pause", type=float, default=0, help="seconds to wait between intents (free-tier rate limits)")
     args = p.parse_args()
 
     intents = [i for i in INTENTS if i["id"] in args.ids] if args.ids else INTENTS[: args.n]
@@ -274,10 +323,17 @@ def main() -> None:
             started = time.perf_counter()
             run = run_conversation(client, intent, args.max_turns)
             checks, violations, ordered = score(intent, run)
-            missing_order = should_order(intent) and not ordered
+            possible = matching_dishes(intent)
+            impossible = possible == 0
+            missing_order = should_order(intent) and not ordered and not impossible
+            if impossible and should_order(intent):
+                # Nothing in the data fits: the right answer is to say so (or order an alternative the user accepted).
+                replies = " ".join(t.get("reply") or "" for t in run["turns"])
+                checks["says_nothing_fits"] = ordered or bool(REFUSES_OR_OFFERS.search(replies))
             error = next((f"turn error: {t['error']}" for t in run["turns"] if "error" in t), "")
             row = {
                 "id": intent["id"], "text": intent["text"], "profile": intent["profile"], "expect": intent["expect"],
+                "matching_dishes": possible,
                 "checks": checks, "violations": violations, "ordered": ordered, "missing_order": missing_order,
                 "error": error,
                 "success": all(checks.values()) and not violations and not missing_order and not error,
@@ -291,6 +347,8 @@ def main() -> None:
             mark = "PASS" if row["success"] else "FAIL"
             print(f"[{mark}] #{row['id']:>2} {row['text'][:55]:<55} tools={row['tool_calls']:>2} "
                   f"{row['latency_s']:>5.0f}s {'; '.join(violations) or ''}", flush=True)
+            if args.pause:
+                time.sleep(args.pause)  # stay inside a free tier's requests-per-minute limit
 
     summary = summarize(rows, args.price_in, args.price_out)
     meta = {"label": args.label, "base_url": args.base_url, "max_turns": args.max_turns,

@@ -35,6 +35,10 @@ SEARCH_FIELDS = {"query", "cuisine", "veg_only", "max_price", "min_rating", "max
                  "dish_query", "min_spice", "max_spice", "limit"}
 CUISINES = {"south indian", "north indian", "chinese", "biryani", "street food", "healthy", "desserts", "seafood"}
 
+# Real words have letters (in any language); a fragment like "]}" or '{"a": 1}' barely has any.
+def is_readable(reply: str) -> bool:
+    return sum(ch.isalpha() for ch in reply) >= 2
+
 # Phrases that say an order already exists ("your order is confirmed", "I've placed the order").
 CLAIMS_ORDER_PLACED = re.compile(
     r"\border\b[^.?!\n]{0,40}\b(is|has been|was)\s+(confirmed|placed)\b|\b(i'?ve|i have)\s+placed\b|"
@@ -243,6 +247,13 @@ class GenieSession:
         if name == "place_order":
             self.gate.on_cart_change()
 
+    # A reply must be words. Small or busy models sometimes return a fragment like "]}" or nothing useful.
+    def ensure_readable_reply(self, reply: str) -> str:
+        if is_readable(reply):
+            return reply
+        log.warning("%s model returned an unreadable reply %r; replaced it", self.who, clip(reply, 40))
+        return "Sorry, that came out garbled on my side. Could you say it once more?"
+
     # Never let the reply claim an order exists when no place_order succeeded in this turn.
     def ensure_honest_reply(self, reply: str, trace: list[TraceStep]) -> str:
         placed = any(step.tool == "place_order" and step.ok for step in trace)
@@ -302,6 +313,7 @@ class GenieSession:
             log.warning("%s hit the %d-step limit without a final answer", self.who, MAX_STEPS)
             out.reply = "I'm taking too many steps on this. Could you tell me a bit more specifically what you'd like?"
 
+        out.reply = self.ensure_readable_reply(out.reply)
         out.reply = self.ensure_honest_reply(out.reply, out.trace)
         out.reply = self.ensure_preview_shown(out.reply)
         self.history.append({"role": "assistant", "content": out.reply})

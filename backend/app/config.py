@@ -37,6 +37,12 @@ class Settings(BaseSettings):
 
     log_level: str = "INFO"  # DEBUG shows more (each model call); WARNING shows only problems
 
+    # Keep-alive for free hosting plans that sleep when idle (see keep_alive.py). Render sets
+    # RENDER_EXTERNAL_URL itself; KEEP_ALIVE_URL overrides it. Neither set = keep-alive off.
+    keep_alive_url: str | None = None
+    render_external_url: str | None = None
+    keep_alive_minutes: float = Field(default=10, gt=0)
+
     self_url: str = "http://127.0.0.1:8000"
     data_dir: Path = REPO_ROOT / "data"
     web_dist_dir: Path = REPO_ROOT / "web" / "dist"  # the built React app, served at /app

@@ -18,6 +18,7 @@ from app.agent_worker import AgentPool
 from app.errors import AppError
 from app.logging_config import setup_logging, short_id
 from app.mcp_server import build_mcp
+from app.keep_alive import KeepAlive
 from app.order_simulator import OrderSimulator
 
 api_log = logging.getLogger("twiggy.api")
@@ -35,20 +36,23 @@ def create_app(settings: config.Settings | None = None) -> FastAPI:
 
     mcp_app = build_mcp().http_app(path="/mcp")
     simulator = OrderSimulator()
+    keep_alive = KeepAlive(s.keep_alive_url or s.render_external_url, s.keep_alive_minutes)
     agent_pool = AgentPool(
         workers=s.agent_workers, queue_max=s.agent_queue_max, idle_seconds=s.agent_idle_seconds,
         max_sessions=s.agent_max_sessions, turn_timeout=s.agent_turn_timeout_seconds,
         max_per_user=s.agent_max_conversations_per_user,
     )
 
-    # Start: open the database, then start the simulator. Stop: the reverse.
+    # Start: open the database, then start the simulator and the keep-alive. Stop: the reverse.
     @contextlib.asynccontextmanager
     async def database_and_simulator(_app: FastAPI) -> AsyncIterator[None]:
         await database.connect(s.database_url)
         simulator.start()
+        keep_alive.start()
         try:
             yield
         finally:
+            await keep_alive.stop()
             await simulator.stop()  # waits for the current tick to finish
             await database.close()
 
