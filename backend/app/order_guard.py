@@ -10,10 +10,14 @@ from dataclasses import dataclass
 
 YES_WORDS = re.compile(
     r"^\s*(yes|yeah|yep|yup|y|ok|okay|sure|confirm(ed)?|go ahead|place it|place (the )?order|order it|do it|"
-    r"haan|haan ji|ha|han|ji haan|theek hai|thik hai|bilkul|kar do|order kar do)\b",
+    r"haan|haan ji|haan bhai|ha|han|ji haan|theek hai|thik hai|bilkul|kar do|order kar do|order karo|chalega|"
+    r"pakka|done|confirm karo)\b",
     re.IGNORECASE,
 )
-NO_WORDS = re.compile(r"\b(no|nah|nahi|nahin|don'?t|do not|wait|stop|cancel|change|instead|but|not yet)\b",
+# English and Hinglish words that mean "not yet" or "change it" (mat = don't, ruko = wait, badlo = change,
+# lekin = but). Not "na" or "par": "kar do na" means "please do it" and "ghar par" means "at home".
+NO_WORDS = re.compile(r"\b(no|nah|nahi|nahin|mat|ruko|badlo|don'?t|do not|wait|stop|cancel|change|instead|but|"
+                      r"not yet|lekin)\b",
                       re.IGNORECASE)
 
 

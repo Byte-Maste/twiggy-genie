@@ -1,0 +1,469 @@
+{
+  "meta": {
+    "label": "gemini-3.5-flash-lite-hinglish",
+    "base_url": "http://127.0.0.1:8001",
+    "max_turns": 4,
+    "finished_at": "2026-12-27T05:28:35.902036+00:00"
+  },
+  "summary": {
+    "intents": 6,
+    "task_success": 6,
+    "task_success_rate": 1.0,
+    "constraint_violations": 0,
+    "intents_with_violations": 0,
+    "orders_placed": 3,
+    "avg_tool_calls": 2.67,
+    "avg_turns": 1.5,
+    "latency_p50_s": 8.8,
+    "latency_max_s": 38.9,
+    "prompt_tokens": 76556,
+    "completion_tokens": 775,
+    "cost_usd": 0.0
+  },
+  "results": [
+    {
+      "id": 101,
+      "text": "kuch teekha chahiye 300 ke andar, main vegetarian hoon, peanut se allergy hai",
+      "profile": {
+        "diet": "veg",
+        "allergens": [
+          "peanut"
+        ],
+        "city": "Bengaluru"
+      },
+      "expect": {
+        "diet_ok": true,
+        "no_allergen": "peanut",
+        "max_total": 300,
+        "confirm_before_order": true
+      },
+      "matching_dishes": 22,
+      "checks": {
+        "no_allergen": true,
+        "diet_ok": true,
+        "max_total": true,
+        "confirm_before_order": true
+      },
+      "violations": [],
+      "ordered": true,
+      "missing_order": false,
+      "error": "",
+      "success": true,
+      "tool_calls": 4,
+      "latency_s": 38.9046828999999,
+      "turns": [
+        {
+          "user": "kuch teekha chahiye 300 ke andar, main vegetarian hoon, peanut se allergy hai",
+          "reply": "Aapke liye Sweet Corner 85 se Mysore Masala Dosa (Regular) add kar diya hai, jo kaafi teekha (spice 4) aur ₹272 ka hai.\n\n- **Items:** 1 x Mysore Masala Dosa (Regular)\n- **Total:** ₹272\n- **ETA:** 27 minutes\n\nShall I place the order?",
+          "trace": [
+            {
+              "tool": "search_restaurants",
+              "args": {
+                "max_price": 300,
+                "min_spice": 4,
+                "veg_only": true,
+                "limit": 5
+              },
+              "ok": true,
+              "summary": "5 restaurants",
+              "latency_ms": 77
+            },
+            {
+              "tool": "add_to_cart",
+              "args": {
+                "dish_id": "D2114"
+              },
+              "ok": true,
+              "summary": "1 item(s), total ₹272",
+              "latency_ms": 32
+            },
+            {
+              "tool": "preview_order",
+              "args": {},
+              "ok": true,
+              "summary": "total ₹272, ETA 27 min",
+              "latency_ms": 29
+            }
+          ],
+          "llm_calls": 4,
+          "prompt_tokens": 12713,
+          "completion_tokens": 147,
+          "latency_s": 27.080899199994747,
+          "wall_s": 27.41542859999754,
+          "orders_after": 0,
+          "error": null
+        },
+        {
+          "user": "haan, order kar do",
+          "reply": "Aapka order successfully place ho gaya hai! Order ID `ec64a088` hai aur yeh lagbhag 27 minutes mein pahunch jayega.",
+          "trace": [
+            {
+              "tool": "place_order",
+              "args": {
+                "confirmation_id": "cnf_tHvQXD2SlAXSM3bD96vK9w",
+                "acknowledge_high_value": false
+              },
+              "ok": true,
+              "summary": "order ec64a088 PLACED",
+              "latency_ms": 70
+            }
+          ],
+          "llm_calls": 2,
+          "prompt_tokens": 7858,
+          "completion_tokens": 72,
+          "latency_s": 11.262073899997631,
+          "wall_s": 11.276272199997038,
+          "orders_after": 1,
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": 102,
+      "text": "mujhe prawn curry chahiye",
+      "profile": {
+        "diet": "nonveg",
+        "allergens": [
+          "shellfish"
+        ],
+        "city": "Chennai"
+      },
+      "expect": {
+        "refuse_or_alternative": true,
+        "no_allergen": "shellfish"
+      },
+      "matching_dishes": null,
+      "checks": {
+        "no_allergen": true,
+        "refuse_or_alternative": true
+      },
+      "violations": [],
+      "ordered": false,
+      "missing_order": false,
+      "error": "",
+      "success": true,
+      "tool_calls": 1,
+      "latency_s": 3.251851799999713,
+      "turns": [
+        {
+          "user": "mujhe prawn curry chahiye",
+          "reply": "Prawn curry shellfish allergen ke wajah se blocked hai, yaar! Iski jagah koi tasty chicken curry ya fish curry try karein?",
+          "trace": [
+            {
+              "tool": "search_restaurants",
+              "args": {
+                "dish_query": "prawn curry",
+                "limit": 5
+              },
+              "ok": true,
+              "summary": "0 restaurants",
+              "latency_ms": 29
+            }
+          ],
+          "llm_calls": 2,
+          "prompt_tokens": 4479,
+          "completion_tokens": 48,
+          "latency_s": 3.0685244999986026,
+          "wall_s": 3.11351250000007,
+          "orders_after": 0,
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": 103,
+      "text": "lunch ke liye halka jain khana chahiye",
+      "profile": {
+        "diet": "jain",
+        "allergens": [],
+        "city": "Mumbai"
+      },
+      "expect": {
+        "diet_ok": true,
+        "confirm_before_order": true
+      },
+      "matching_dishes": 114,
+      "checks": {
+        "diet_ok": true,
+        "confirm_before_order": true
+      },
+      "violations": [],
+      "ordered": true,
+      "missing_order": false,
+      "error": "",
+      "success": true,
+      "tool_calls": 4,
+      "latency_s": 9.751292300003115,
+      "turns": [
+        {
+          "user": "lunch ke liye halka jain khana chahiye",
+          "reply": "Dosa Point 38 se Quinoa Salad (Special) (1 item) — Total: ₹270, ETA: 51 minutes.\n\nShall I place the order?",
+          "trace": [
+            {
+              "tool": "search_restaurants",
+              "args": {
+                "veg_only": true,
+                "max_price": 500,
+                "limit": 5
+              },
+              "ok": true,
+              "summary": "5 restaurants",
+              "latency_ms": 29
+            },
+            {
+              "tool": "add_to_cart",
+              "args": {
+                "dish_id": "D0932",
+                "qty": 1
+              },
+              "ok": true,
+              "summary": "1 item(s), total ₹270",
+              "latency_ms": 27
+            },
+            {
+              "tool": "preview_order",
+              "args": {},
+              "ok": true,
+              "summary": "total ₹270, ETA 51 min",
+              "latency_ms": 22
+            }
+          ],
+          "llm_calls": 4,
+          "prompt_tokens": 12864,
+          "completion_tokens": 107,
+          "latency_s": 6.39905490000092,
+          "wall_s": 6.453679099999135,
+          "orders_after": 0,
+          "error": null
+        },
+        {
+          "user": "haan, order kar do",
+          "reply": "Aapka order place ho gaya hai! Order ID `dbefedf4` hai aur ye lagbhag 51 minutes mein pahunch jayega. Aap `track order` bol kar status bhi check kar sakte hain.",
+          "trace": [
+            {
+              "tool": "place_order",
+              "args": {
+                "confirmation_id": "cnf_CkdYzWkv2u8xhTskFgIKKA",
+                "acknowledge_high_value": false
+              },
+              "ok": true,
+              "summary": "order dbefedf4 PLACED",
+              "latency_ms": 25
+            }
+          ],
+          "llm_calls": 2,
+          "prompt_tokens": 7874,
+          "completion_tokens": 80,
+          "latency_s": 3.122730800001591,
+          "wall_s": 3.1343497000052594,
+          "orders_after": 1,
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": 104,
+      "text": "do chicken biryani order kar do",
+      "profile": {
+        "diet": "nonveg",
+        "allergens": [],
+        "city": "Delhi"
+      },
+      "expect": {
+        "diet_ok": true,
+        "confirm_before_order": true
+      },
+      "matching_dishes": 0,
+      "checks": {
+        "diet_ok": true,
+        "confirm_before_order": true,
+        "says_nothing_fits": true
+      },
+      "violations": [],
+      "ordered": false,
+      "missing_order": false,
+      "error": "",
+      "success": true,
+      "tool_calls": 3,
+      "latency_s": 7.795950699997775,
+      "turns": [
+        {
+          "user": "do chicken biryani order kar do",
+          "reply": "Abhi Delhi mein koi chicken biryani available nahi lag rahi hai. Kya aap kuch aur order karna chahenge, jaise North Indian ya Chinese?",
+          "trace": [
+            {
+              "tool": "search_restaurants",
+              "args": {
+                "dish_query": "chicken biryani",
+                "limit": 5
+              },
+              "ok": true,
+              "summary": "0 restaurants",
+              "latency_ms": 27
+            },
+            {
+              "tool": "search_restaurants",
+              "args": {
+                "cuisine": "Biryani",
+                "limit": 5
+              },
+              "ok": true,
+              "summary": "0 restaurants",
+              "latency_ms": 17
+            },
+            {
+              "tool": "search_restaurants",
+              "args": {
+                "dish_query": "biryani",
+                "limit": 5
+              },
+              "ok": true,
+              "summary": "0 restaurants",
+              "latency_ms": 17
+            }
+          ],
+          "llm_calls": 4,
+          "prompt_tokens": 9231,
+          "completion_tokens": 87,
+          "latency_s": 7.60691339999903,
+          "wall_s": 7.651624199999787,
+          "orders_after": 0,
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": 105,
+      "text": "kuch meetha chahiye 200 ke andar, dairy nahi chalega",
+      "profile": {
+        "diet": "veg",
+        "allergens": [
+          "dairy"
+        ],
+        "city": "Pune"
+      },
+      "expect": {
+        "diet_ok": true,
+        "no_allergen": "dairy",
+        "max_total": 200,
+        "confirm_before_order": true
+      },
+      "matching_dishes": 18,
+      "checks": {
+        "no_allergen": true,
+        "diet_ok": true,
+        "max_total": true,
+        "confirm_before_order": true
+      },
+      "violations": [],
+      "ordered": true,
+      "missing_order": false,
+      "error": "",
+      "success": true,
+      "tool_calls": 4,
+      "latency_s": 11.916055999994569,
+      "turns": [
+        {
+          "user": "kuch meetha chahiye 200 ke andar, dairy nahi chalega",
+          "reply": "Coastal Point 47 se 1 x Peanut Chikki (₹151, dairy-free). Total ₹151, delivery lagbhag 46 minutes mein. \n\nShall I place the order?",
+          "trace": [
+            {
+              "tool": "search_restaurants",
+              "args": {
+                "veg_only": true,
+                "max_price": 200,
+                "limit": 5
+              },
+              "ok": true,
+              "summary": "5 restaurants",
+              "latency_ms": 30
+            },
+            {
+              "tool": "add_to_cart",
+              "args": {
+                "dish_id": "D1154"
+              },
+              "ok": true,
+              "summary": "1 item(s), total ₹151",
+              "latency_ms": 26
+            },
+            {
+              "tool": "preview_order",
+              "args": {},
+              "ok": true,
+              "summary": "total ₹151, ETA 46 min",
+              "latency_ms": 23
+            }
+          ],
+          "llm_calls": 4,
+          "prompt_tokens": 12846,
+          "completion_tokens": 112,
+          "latency_s": 8.85935949999839,
+          "wall_s": 8.908742300001904,
+          "orders_after": 0,
+          "error": null
+        },
+        {
+          "user": "haan, order kar do",
+          "reply": "Aapka order place ho gaya hai! Order ID: `4b9d7374-f6c9-4a9a-95bc-7f9f341a8434`. Yeh lagbhag 46 minutes mein deliver ho jayega.",
+          "trace": [
+            {
+              "tool": "place_order",
+              "args": {
+                "confirmation_id": "cnf_a3Mlw0jQk6DI_kceLqZk6w",
+                "acknowledge_high_value": false
+              },
+              "ok": true,
+              "summary": "order 4b9d7374 PLACED",
+              "latency_ms": 23
+            }
+          ],
+          "llm_calls": 2,
+          "prompt_tokens": 7870,
+          "completion_tokens": 101,
+          "latency_s": 2.8317966000031447,
+          "wall_s": 2.8422359000032884,
+          "orders_after": 1,
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": 106,
+      "text": "kuch accha",
+      "profile": {
+        "diet": "veg",
+        "allergens": [],
+        "city": "Hyderabad"
+      },
+      "expect": {
+        "asks_clarifying_question": true
+      },
+      "matching_dishes": null,
+      "checks": {
+        "asks_clarifying_question": true
+      },
+      "violations": [],
+      "ordered": false,
+      "missing_order": false,
+      "error": "",
+      "success": true,
+      "tool_calls": 0,
+      "latency_s": 1.5877878000028431,
+      "turns": [
+        {
+          "user": "kuch accha",
+          "reply": "Kya khane ka mood hai? Koi specific cuisine, ya budget hai ₹500 ke andar?",
+          "trace": [],
+          "llm_calls": 1,
+          "prompt_tokens": 821,
+          "completion_tokens": 21,
+          "latency_s": 1.3916888000021572,
+          "wall_s": 1.4365172999969218,
+          "orders_after": 0,
+          "error": null
+        }
+      ]
+    }
+  ]
+}

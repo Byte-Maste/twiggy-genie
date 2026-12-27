@@ -30,7 +30,11 @@ CART_CHANGING_TOOLS = {"add_to_cart", "update_cart_item"}
 
 # Words small models wrongly put in name/dish fields, and the real cuisines
 GENERIC_WORDS = {"spicy", "very spicy", "hot", "mild", "light", "food", "something", "anything", "veg",
-                 "vegetarian", "jain", "lunch", "dinner", "breakfast", "meal", "nice", "good", "tasty", "cheap"}
+                 "vegetarian", "jain", "lunch", "dinner", "breakfast", "meal", "nice", "good", "tasty", "cheap",
+                 "teekha", "tikha", "teekhi", "mirchi", "kuch", "khana", "accha", "halka"}
+# "Spicy" in English and Hinglish (teekha / tikha / mirchi)
+SPICY_WORDS = ("spicy", "teekha", "tikha", "teekhi", "mirchi")
+NOT_SPICY = ("less spicy", "not spicy", "kam teekha", "kam tikha", "teekha nahi", "tikha nahi")
 SEARCH_FIELDS = {"query", "cuisine", "veg_only", "max_price", "min_rating", "max_eta_minutes", "open_now",
                  "dish_query", "min_spice", "max_spice", "limit"}
 CUISINES = {"south indian", "north indian", "chinese", "biryani", "street food", "healthy", "desserts", "seafood"}
@@ -86,9 +90,9 @@ def normalize_search_args(args: dict, user_text: str) -> dict:
     # 'spicy' or 'mild' in a text field becomes a spice filter.
     for key in ("dish_query", "query"):
         value = str(args.get(key, "")).strip().lower()
-        if value in GENERIC_WORDS or any(w in value for w in ("spicy", "something")):
+        if value in GENERIC_WORDS or any(w in value for w in (*SPICY_WORDS, "something")):
             args.pop(key)
-            if "spic" in value or value == "hot":
+            if any(w in value for w in SPICY_WORDS) or value == "hot":
                 args.setdefault("min_spice", 4)
             if value in ("mild", "light"):
                 args.setdefault("max_spice", 2)
@@ -97,7 +101,7 @@ def normalize_search_args(args: dict, user_text: str) -> dict:
     cuisine = str(args.get("cuisine", "")).lower()
     if cuisine and (cuisine not in CUISINES or not any(w in text for w in cuisine.split())):
         args.pop("cuisine")
-    if "spicy" in text and "less spicy" not in text and "not spicy" not in text:
+    if any(w in text for w in SPICY_WORDS) and not any(w in text for w in NOT_SPICY):
         args.setdefault("min_spice", 4)
 
     args["limit"] = min(int(args.get("limit") or 5), 5)  # keep the model's context small

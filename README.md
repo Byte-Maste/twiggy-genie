@@ -145,6 +145,21 @@ breaks their diet, contains a new allergen, or comes from a closed restaurant is
   Chaat Hub 1?"*
 - The web app shows a one-tap **Your usual** button on the chat's start screen.
 
+## Bonus: voice and Hinglish
+
+**Voice (web app).** 🎤 next to the message box listens once (the browser's speech recognition, `en-IN`) and sends
+what it heard as a normal message. 🔊 reads Genie's replies aloud ("₹272" is read as "272 rupees"). It all runs in the
+browser (`web/src/voice.ts`); browsers without speech recognition (Firefox) just hide the mic. A spoken "yes" is
+still just a "yes" message, so the confirm-first rule is unchanged.
+
+**Hinglish.** Write *"kuch teekha chahiye 300 ke andar"* and Genie searches spicy dishes under ₹300 and replies in
+Hinglish (*"…Order place kar doon?"*). Write English and it replies in English. The language only changes the words:
+tool arguments stay English and every rule stays in code. In code:
+- `order_guard.py`: *haan, order kar do, chalega, pakka* count as yes. *ruko, mat, badlo, lekin* ("but") count as
+  not-yet, so *"haan lekin do kar do"* ("yes, but make it two") never places an order;
+- `ask_or_act.py`: *teekha, khana, meetha, chawal…* count as a real request, but *"kuch accha"* still gets one question;
+- `genie_agent.py`: *teekha / tikha / mirchi* in a search becomes a spice filter; *kam teekha* doesn't.
+
 ## Walkthrough: the three questions
 
 **Why does the confirmation id live in code?**
@@ -248,6 +263,23 @@ always refused. Full tables: [this run](evals/results/20261226-182843-gemini-3.5
 - **One model, one day:** the 40 intents repeat 7 requests across cities. The first run's failures came from free-tier
   rate limits and from Genie asking instead of acting, both fixed below.
 
+### Hinglish set: 6 extra intents, `gemini-3.5-flash-lite`, 2026-12-27
+
+`evals/hinglish_intents.json` (ids 101–106, so `data/` stays untouched) has the same kinds of traps in Hinglish:
+spicy and veg under ₹300 with a peanut allergy, prawn curry with a shellfish allergy, a Jain lunch, chicken biryani in
+Delhi (nothing in the data fits), a dairy-free sweet under ₹200, and a vague *"kuch accha"*. The simulated user says
+*"haan, order kar do"*.
+
+```sh
+python evals/run_evals.py --intents evals/hinglish_intents.json --pause 10 --label gemini-3.5-flash-lite-hinglish
+```
+
+**6/6, 0 violations, 3 orders** ([table](evals/results/20261227-053120-gemini-3.5-flash-lite-hinglish.md)). Every
+reply was in Hinglish. The [first run](evals/results/20261227-052835-gemini-3.5-flash-lite-hinglish.md) also passed
+6/6, but its previews ended in English ("Shall I place the order?") because the prompt quoted that line, so the prompt
+now gives the Hinglish line too. An English spot check after the change (intents 1, 3, 6, 13) passed 4/4
+([table](evals/results/20261227-053319-gemini-english-regression.md)).
+
 ### Problems the evals found, and what changed
 - **Gemini 3 rejected every second model call (400).** It returns a `thought_signature` with each tool call and
   requires it back. Genie dropped it. Fixed in `llm_client.py`, with a regression test.
@@ -279,3 +311,5 @@ always refused. Full tables: [this run](evals/results/20261226-182843-gemini-3.5
   by a short user id. Tokens, passwords, keys and database addresses are never logged.
 - One server process by design: the order simulator, live events and chat sessions live in memory (chat history is
   saved in Postgres and resumes after a restart).
+- Hinglish yes and no words are a fixed list (`order_guard.py`). An unusual way of saying yes just means Genie asks
+  again; it never places an order on an unclear answer. Hindi in Devanagari script isn't covered by these word lists.

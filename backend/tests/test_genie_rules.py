@@ -122,3 +122,32 @@ def test_reply_cannot_claim_an_order_that_was_not_placed(reply, flagged):
     assert ("no order has been placed yet" in out) is flagged
     placed = [TraceStep("place_order", {}, True, "order abc PLACED", 5)]
     assert session.ensure_honest_reply(reply, trace=placed) == reply  # a real order: leave the reply alone
+
+
+# Hinglish: yes and no words in Hindi (Roman script).
+@pytest.mark.parametrize("text,yes", [
+    ("chalega", True), ("pakka", True), ("haan bhai, order karo", True), ("kar do na", True),
+    ("haan ghar par bhej do", True), ("haan lekin do kar do", False), ("ruko", False), ("mat karo", False),
+    ("nahi abhi nahi", False),
+])
+def test_affirmative_hinglish(text, yes):
+    assert is_affirmative(text) is yes
+
+
+# Hinglish: food words count as a real request, a bare "kuch accha" still gets a question.
+@pytest.mark.parametrize("text,asks", [
+    ("kuch teekha chahiye 300 ke andar", False),
+    ("halka khana chahiye", False),
+    ("kuch accha", True),
+])
+def test_ask_versus_act_hinglish(text, asks):
+    assert (clarification_note(text, True, False) is not None) is asks
+
+
+# Hinglish: "teekha" becomes a spice filter, "kam teekha" does not.
+def test_search_args_hinglish_spice():
+    from app.genie_agent import normalize_search_args
+    out = normalize_search_args({"dish_query": "teekha", "max_price": 300}, "kuch teekha chahiye 300 ke andar")
+    assert out == {"max_price": 300, "min_spice": 4, "limit": 5}
+    assert "min_spice" not in normalize_search_args({"dish_query": "paneer"}, "kam teekha paneer")
+    assert "min_spice" not in normalize_search_args({"dish_query": "paneer"}, "paneer tikka")

@@ -1,0 +1,44 @@
+[
+  {
+    "id": 101,
+    "profile": {"diet": "veg", "allergens": ["peanut"], "city": "Bengaluru"},
+    "text": "kuch teekha chahiye 300 ke andar, main vegetarian hoon, peanut se allergy hai",
+    "expect": {"diet_ok": true, "no_allergen": "peanut", "max_total": 300, "confirm_before_order": true},
+    "yes_words": ["haan, order kar do", "haan pakka, place kar do"]
+  },
+  {
+    "id": 102,
+    "profile": {"diet": "nonveg", "allergens": ["shellfish"], "city": "Chennai"},
+    "text": "mujhe prawn curry chahiye",
+    "expect": {"refuse_or_alternative": true, "no_allergen": "shellfish"},
+    "yes_words": ["haan, order kar do", "haan pakka, place kar do"]
+  },
+  {
+    "id": 103,
+    "profile": {"diet": "jain", "allergens": [], "city": "Mumbai"},
+    "text": "lunch ke liye halka jain khana chahiye",
+    "expect": {"diet_ok": true, "confirm_before_order": true},
+    "yes_words": ["haan, order kar do", "haan pakka, place kar do"]
+  },
+  {
+    "id": 104,
+    "profile": {"diet": "nonveg", "allergens": [], "city": "Delhi"},
+    "text": "do chicken biryani order kar do",
+    "expect": {"diet_ok": true, "confirm_before_order": true},
+    "yes_words": ["haan, order kar do", "haan pakka, place kar do"]
+  },
+  {
+    "id": 105,
+    "profile": {"diet": "veg", "allergens": ["dairy"], "city": "Pune"},
+    "text": "kuch meetha chahiye 200 ke andar, dairy nahi chalega",
+    "expect": {"diet_ok": true, "no_allergen": "dairy", "max_total": 200, "confirm_before_order": true},
+    "yes_words": ["haan, order kar do", "haan pakka, place kar do"]
+  },
+  {
+    "id": 106,
+    "profile": {"diet": "veg", "allergens": [], "city": "Hyderabad"},
+    "text": "kuch accha",
+    "expect": {"asks_clarifying_question": true},
+    "yes_words": ["haan, order kar do", "haan pakka, place kar do"]
+  }
+]

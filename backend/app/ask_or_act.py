@@ -16,11 +16,14 @@ EXTRA_ANCHORS = {
     "pizza", "burger", "noodles", "rice", "curry", "dosa", "idli", "chaat", "thali", "roll", "healthy",
     "salad", "soup", "coffee", "tea", "chai", "light", "heavy", "seafood", "chinese", "north", "south",
     "street", "usual", "again", "repeat", "track", "cancel", "status", "order", "cart",
+    # Hinglish food words (Hindi in Roman script)
+    "teekha", "tikha", "teekhi", "mirchi", "meetha", "mithai", "khana", "nashta", "chawal", "dal", "roti",
+    "halka", "bhook", "sabzi", "khichdi", "lassi",
 }
 NOT_ANCHORS = {"regular", "special", "house", "point", "corner", "junction", "express", "royal", "hub",
                "large", "small", "half", "full", "plate"}
 REFERENCE = re.compile(r"\b(make it|same|another|one more|swap|replace|that one|it two|it three|"
-                       r"less spicy|more spicy|instead)\b", re.IGNORECASE)
+                       r"less spicy|more spicy|instead|ek aur|wahi|do kar do|badal do)\b", re.IGNORECASE)
 PRICE_OR_TIME = re.compile(r"(₹|rs\.?|rupees|\b\d+\b|minutes?|mins?|under|below|budget|cheap)", re.IGNORECASE)
 
 
