@@ -151,6 +151,11 @@ legend { font-size: 0.85rem; color: var(--muted); margin-bottom: 6px; }
 @media (prefers-reduced-motion: reduce) { .cursor { animation: none; } }
 .examples { display: flex; flex-wrap: wrap; gap: 8px; }
 .composer { display: flex; gap: 8px; padding: 12px; border-top: 1px solid var(--border); }
+.icon-button { flex: 0 0 auto; width: 42px; padding: 0; font-size: 1.1rem; border: 1px solid var(--border); border-radius: 10px; }
+.icon-button.on { background: var(--accent-soft); border-color: var(--accent); }
+.icon-button.listening { background: var(--red-soft); border-color: var(--red); color: var(--red); animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 50% { box-shadow: 0 0 0 6px var(--red-soft); } }
+@media (prefers-reduced-motion: reduce) { .icon-button.listening { animation: none; } }
 
 .trace { margin-bottom: 8px; font-size: 0.82rem; }
 .trace summary { cursor: pointer; color: var(--muted); }

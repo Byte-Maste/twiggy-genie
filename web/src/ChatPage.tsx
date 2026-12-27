@@ -8,6 +8,26 @@ import { sendChat, type GenieEvent } from "./chatStream";
 import { OrdersPanel, statusLabel } from "./OrdersPanel";
 import { PreviewCard } from "./PreviewCard";
 import { ToolTrace, type TraceItem } from "./ToolTrace";
+import { canListen, canSpeak, listenOnce, speak, stopSpeaking } from "./voice";
+
+const SPEAK_KEY = "twiggy_speak_replies";
+
+// Remembered "speak replies" choice. Storage can be blocked, so never let it throw.
+function loadSpeakSetting(): boolean {
+  try {
+    return localStorage.getItem(SPEAK_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function saveSpeakSetting(on: boolean): void {
+  try {
+    localStorage.setItem(SPEAK_KEY, on ? "1" : "0");
+  } catch {
+    // not remembered across reloads; that's fine
+  }
+}
 
 interface ChatMessage {
   id: number;
@@ -58,6 +78,10 @@ export function ChatPage({ profile }: { profile: Profile }) {
   const [placedIds, setPlacedIds] = useState<string[]>([]);    // confirmation ids that became orders
   const [ordersVersion, setOrdersVersion] = useState(0);
   const [usual, setUsual] = useState<UsualDish | null>(null);   // the user's usual dish, if still allowed
+  const [listening, setListening] = useState(false);
+  const [speakReplies, setSpeakReplies] = useState(loadSpeakSetting);
+  const speakRef = useRef(speakReplies);                         // read by the stream handler
+  const stopListeningRef = useRef<(() => void) | null>(null);
   const latestPreviewRef = useRef<string | undefined>(undefined);  // the newest confirmation id seen
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -128,6 +152,7 @@ export function ChatPage({ profile }: { profile: Profile }) {
           ...m, text: data.reply, pending: false,
           stats: `${data.llm_calls} model call${data.llm_calls === 1 ? "" : "s"} · ${data.latency_s.toFixed(1)}s`,
         }));
+        if (speakRef.current) speak(data.reply);   // voice out: read the final reply aloud
         break;
       case "error":
         update(replyId, (m) => ({ ...m, text: data.message, pending: false, error: true }));
@@ -167,6 +192,39 @@ export function ChatPage({ profile }: { profile: Profile }) {
   // Live order updates go into the chat too.
   function onOrderStatus(order: Order, status: OrderStatus) {
     setMessages((current) => [...current, message("status", `${order.restaurant_name}: ${statusLabel(status)}`)]);
+  }
+
+  // Voice in: listen once, then send what was heard as a normal message. Tap again to stop early.
+  async function toggleListening() {
+    if (listening) {
+      stopListeningRef.current?.();
+      return;
+    }
+    stopSpeaking();
+    const { result, stop } = listenOnce();
+    stopListeningRef.current = stop;
+    setListening(true);
+    try {
+      const heard = await result;
+      if (heard) send(heard);
+    } catch (e) {
+      const reason = e instanceof Error ? e.message : "unknown";
+      setMessages((current) => [...current, message("status",
+        reason === "not-allowed" ? "Microphone access was blocked. Allow it in the browser to talk to Genie."
+                                 : "Didn't catch that. Try again, or type instead.")]);
+    } finally {
+      setListening(false);
+      stopListeningRef.current = null;
+    }
+  }
+
+  // Voice out: turn reading replies aloud on or off (remembered on this device).
+  function toggleSpeaking() {
+    const on = !speakReplies;
+    setSpeakReplies(on);
+    speakRef.current = on;
+    saveSpeakSetting(on);
+    if (!on) stopSpeaking();
   }
 
   function onSubmit(event: FormEvent) {
@@ -212,8 +270,22 @@ export function ChatPage({ profile }: { profile: Profile }) {
         </div>
 
         <form className="composer" onSubmit={onSubmit}>
+          {canListen() && (
+            <button type="button" className={listening ? "icon-button listening" : "icon-button"} onClick={toggleListening}
+                    disabled={busy} aria-pressed={listening} aria-label={listening ? "Stop listening" : "Speak your order"}
+                    title={listening ? "Listening… tap to stop" : "Speak your order"}>
+              {listening ? "■" : "🎤"}
+            </button>
+          )}
           <input ref={inputRef} value={input} onChange={(e) => setInput(e.target.value)} maxLength={2000}
-                 placeholder="e.g. paneer biryani under ₹400, no dairy" disabled={busy} autoFocus />
+                 placeholder={listening ? "Listening…" : "e.g. paneer biryani under ₹400, no dairy"} disabled={busy} autoFocus />
+          {canSpeak() && (
+            <button type="button" className={speakReplies ? "icon-button on" : "icon-button"} onClick={toggleSpeaking}
+                    aria-pressed={speakReplies} aria-label="Speak replies"
+                    title={speakReplies ? "Replies are read aloud (tap to turn off)" : "Read replies aloud"}>
+              {speakReplies ? "🔊" : "🔇"}
+            </button>
+          )}
           <button className="primary" disabled={busy || !input.trim()}>Send</button>
         </form>
       </section>
