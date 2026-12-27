@@ -151,3 +151,47 @@ def test_search_args_hinglish_spice():
     assert out == {"max_price": 300, "min_spice": 4, "limit": 5}
     assert "min_spice" not in normalize_search_args({"dish_query": "paneer"}, "kam teekha paneer")
     assert "min_spice" not in normalize_search_args({"dish_query": "paneer"}, "paneer tikka")
+
+
+# Off topic: maths and general questions get "I can only help with food" and no tools, even mid-chat.
+@pytest.mark.parametrize("text,off", [
+    ("20 + 30", True), ("400 + 350", True), ("what is 12*4", True), ("who is the prime minister of india", True),
+    ("what is the capital of France", True), ("write me a poem", True),
+    ("biryani under 300", False), ("order in 30 minutes", False), ("how long will it take?", False),
+    ("what did I order last time", False), ("rate should be above 1000", False), ("thanks!", False),
+    ("something nice", False),
+])
+def test_off_topic(text, off):
+    from app.ask_or_act import is_off_topic
+    assert is_off_topic(text) is off
+    note = clarification_note(text, cart_empty=False, has_history=True)
+    assert (note is not None and "not about ordering food" in note) is off
+
+
+# The cart changes only when the user asks: a dish, an order word, a pick, an edit or a yes. Not a filter.
+@pytest.mark.parametrize("text,writes", [
+    ("chicken biryani for two", True), ("add the masala dosa", True), ("the second one", True), ("ok", True),
+    ("make it two", True), ("haan, order kar do", True), ("a dessert under 150", True),
+    ("rate should be above 1000", False), ("okay list some of them", False), ("show me cheaper ones", False),
+    ("i just told you to give me the dishes whose budget is 2000", False), ("thanks!", False),
+])
+def test_cart_changes_only_when_asked(text, writes):
+    from app.ask_or_act import asks_for_cart_change
+    assert asks_for_cart_change(text) is writes
+
+
+# Reply language is decided in code: Hinglish words switch to Hinglish, English words switch back,
+# and a message with no language ("400 + 350", "chicken fry") keeps the current one.
+@pytest.mark.parametrize("text,current,expected", [
+    ("kuch teekha chahiye 300 ke andar", "English", "Hinglish"),
+    ("do chicken biryani order kar do", "English", "Hinglish"),
+    ("haan, order kar do", "English", "Hinglish"),
+    ("400 + 350", "English", "English"),
+    ("chicken fry", "English", "English"),
+    ("chicken fry", "Hinglish", "Hinglish"),
+    ("But i want chicken fry and it's okay", "Hinglish", "English"),
+    ("a dessert under 150", "English", "English"),
+])
+def test_reply_language(text, current, expected):
+    from app.language import reply_language
+    assert reply_language(text, current) == expected

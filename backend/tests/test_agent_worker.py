@@ -227,3 +227,29 @@ def test_genie_knows_the_users_usual(live, scripted):
     convo_id = chat(live, token, "what's in my cart?").json()["conversation_id"]
     usual = scripted.conversations[convo_id].session.usual
     assert [u["dish_id"] for u in usual] == ["D0001"] and usual[0]["allowed_for_you"] is True
+
+
+class EagerAdder(ScriptedLLM):
+    """A model that always tries to put D0001 in the cart, whatever the user said."""
+
+    async def chat(self, messages, tools, on_text=None):
+        if messages[-1]["role"] == "user" and tools:
+            args = '{"dish_id": "D0001", "qty": 3}'
+            call = SimpleNamespace(id="call_1", function=SimpleNamespace(name="add_to_cart", arguments=args),
+                                   model_dump=lambda: {"id": "call_1", "type": "function",
+                                                       "function": {"name": "add_to_cart", "arguments": args}})
+            return LLMReply(content="", tool_calls=[call], prompt_tokens=10, completion_tokens=5)
+        return LLMReply(content="Here are some options.", tool_calls=[], prompt_tokens=10, completion_tokens=5)
+
+
+# The guard in code: a filter ("rate should be above 1000") never changes the cart, a real request does.
+def test_cart_changes_only_when_the_user_asks(live, scripted):
+    scripted.session_factory = lambda token: GenieSession(token, llm=EagerAdder(delay=0))
+    token = live.user(diet="veg")
+    convo = chat(live, token, "show me masala dosa options").json()["conversation_id"]
+    chat(live, token, "rate should be above 1000", convo)
+    with live.client(token) as c:
+        assert c.get("/api/cart").json()["items"] == []
+    chat(live, token, "add the masala dosa", convo)
+    with live.client(token) as c:
+        assert [i["dish_id"] for i in c.get("/api/cart").json()["items"]] == ["D0001"]

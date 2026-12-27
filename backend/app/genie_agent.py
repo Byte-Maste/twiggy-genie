@@ -14,8 +14,9 @@ import time
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, field
 
-from app.ask_or_act import clarification_note
+from app.ask_or_act import asks_for_cart_change, clarification_note, is_off_topic
 from app.genie_prompt import compact, system_prompt
+from app.language import ENGLISH, reply_language
 from app.llm_client import LLM
 from app.logging_config import clip
 from app.mcp_client import TwiggyMCPClient
@@ -174,6 +175,7 @@ class GenieSession:
         self.refresh_usual = True            # load them on the first turn and after each new order
         self.moment: dict | None = None      # time-of-day and weather ideas (get_suggestions)
         self.moment_loaded_at = 0.0          # time.monotonic() of the last load
+        self.language = ENGLISH              # reply language, decided in code (language.py)
         self.who = "user=- convo=-"  # set by the agent worker, so log lines say whose chat this is
         self.cart: dict = {}
 
@@ -221,6 +223,12 @@ class GenieSession:
                 log.warning("%s GUARD blocked place_order: %s", self.who, reason)
                 return False, f"GATE_BLOCKED: {reason}", args
             return (*await self.mcp.call(name, args), args)
+
+        # The cart only changes when the user asked for it in this message (not on "rating above 4").
+        if name in CART_CHANGING_TOOLS and not asks_for_cart_change(user_text):
+            log.warning("%s GUARD blocked %s: the user didn't ask to change the cart", self.who, name)
+            return False, ("GATE_BLOCKED: the user did not ask to add or change anything in this message. Do not "
+                           "change the cart. Show the matching options and ask which one they want."), args
 
         if name not in self.tool_names:
             log.warning("%s model asked for an unknown tool: %s", self.who, name)
@@ -292,7 +300,7 @@ class GenieSession:
     # The brief says: always show a cart preview before ordering. Guarantee it, whatever the model wrote.
     def ensure_preview_shown(self, reply: str) -> str:
         preview = self.last_preview
-        if preview and self.gate.shown_in_turn == self.turn_no and f"₹{preview['total']}" not in reply:
+        if preview and self.gate.shown_in_turn == self.turn_no and f"₹{preview['total']}" not in reply.replace(",", ""):
             log.info("%s model didn't show the preview; added it in code", self.who)
             return f"{format_preview(preview)}\n{reply}".strip()
         return reply
@@ -308,18 +316,21 @@ class GenieSession:
         started = time.perf_counter()
         self.turn_no += 1
         self.gate.on_user_message(user_text, self.turn_no)
+        self.language = reply_language(user_text, self.language)
         ok, cart = await self.mcp.call("view_cart", {})
         await self.load_usual()
         await self.load_moment()
         self.cart = cart if ok and isinstance(cart, dict) else {}
         note = clarification_note(user_text, cart_empty=not self.cart.get("items"), has_history=bool(self.history))
+        if is_off_topic(user_text):
+            log.info("%s off-topic request: %s", self.who, clip(user_text, 60))
         self.history.append({"role": "user", "content": user_text})
         out = TurnResult(reply="")
 
         # Chained tool calling: ask the model, run its tools, repeat until it answers in words.
         for _step in range(MAX_STEPS):
             messages = [{"role": "system", "content": system_prompt(self.profile, self.cart, note, self.usual,
-                                                                     self.moment)},
+                                                                     self.moment, self.language)},
                         *self.recent_history()]
             # Stream the reply text to the UI as it is written.
             reply = await self.llm.chat(messages, [] if note else self.tools,

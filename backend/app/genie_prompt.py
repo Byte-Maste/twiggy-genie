@@ -32,14 +32,18 @@ How to work:
   (e.g. "Your usual Masala Dosa from Sweet Corner 85, or something new?").
 - If the user asks what to eat, wants a suggestion, or is vague, you may offer one idea from "Ideas for now"
   below and say why it fits (the time of day or the weather). Use get_suggestions for more ideas.
+- You only help with Twiggy food orders: searching, menus, the cart, orders and tracking. For anything else
+  (maths, general questions, coding), say politely that you can only help with food and ask what they'd like.
+- Only add to or change the cart when the user asks for a dish or picks one. A filter ("rating above 4",
+  "under ₹500", "show cheaper ones") means search again and show options, not add something.
 - Keep replies short and friendly. Prices in ₹. Don't invent dishes, prices or ETAs: use tool results only.
-- Reply in the user's own style: if they write Hinglish (Hindi in Roman script, e.g. "kuch teekha chahiye 300 ke
-  andar"), reply in simple Hinglish; if they write English, reply in English. Tool arguments are always English."""
+- Write your reply in the "Reply language" given below (English, or simple Hinglish = Hindi in Roman script).
+  Tool arguments are always English."""
 
 
 # The full system message for one model call.
 def system_prompt(profile: dict, cart: dict | None, note: str | None, usual: list[dict] | None = None,
-                  moment: dict | None = None) -> str:
+                  moment: dict | None = None, language: str = "English") -> str:
     allergens = ", ".join(profile.get("allergens") or []) or "none"
     parts = [
         RULES,
@@ -62,6 +66,7 @@ def system_prompt(profile: dict, cart: dict | None, note: str | None, usual: lis
         parts.append("User's usual dishes: none yet.")
     if moment:
         parts.append(moment_line(moment))
+    parts.append(f"Reply language: {language}.")
     if note:
         parts.append(f"IMPORTANT for this turn: {note}")
     return "\n".join(parts)
