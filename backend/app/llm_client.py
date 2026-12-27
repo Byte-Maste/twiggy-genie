@@ -10,16 +10,29 @@ import time
 from collections.abc import AsyncIterable, Awaitable, Callable
 from dataclasses import dataclass, field
 
-from openai import NOT_GIVEN, APIStatusError, AsyncOpenAI, RateLimitError
+from openai import NOT_GIVEN, APIConnectionError, APIStatusError, AsyncOpenAI, RateLimitError
 
 from app.config import settings
+from app.errors import AppError
 
 THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL)
 # Busy or rate-limited: wait and try again. Gemini says how long in its 429 reply ("retryDelay": "17s").
 RETRY_STATUSES = {429, 500, 502, 503, 504}
-MAX_ATTEMPTS = 5
-MAX_WAIT_SECONDS = 60
+MAX_ATTEMPTS = 4
+MAX_WAIT_SECONDS = 30   # never keep the user waiting for minutes: after this, say "busy, try again"
 RETRY_DELAY = re.compile(r"retryDelay['\"]?\s*[:=]\s*['\"]?(\d+(?:\.\d+)?)s")
+# A free-tier DAILY quota ("GenerateRequestsPerDayPerProjectPerModel-FreeTier"): waiting won't help today.
+DAILY_QUOTA = re.compile(r"PerDay", re.IGNORECASE)
+SKIP_EXHAUSTED_SECONDS = 15 * 60   # after a daily-quota answer, skip that model for a while, then check again
+
+# What the user sees when the model can't answer (instead of a raw "Error code: 429").
+DAILY_LIMIT_MESSAGE = ("Genie has used up today's free AI quota. It resets at midnight US Pacific time "
+                       "(1:30 PM IST in winter, 12:30 PM IST in summer). Please try again after that.")
+BUSY_MESSAGE = "Genie's AI is getting too many requests right now. Please try again in a minute."
+UNREACHABLE_MESSAGE = "Genie can't reach its AI model right now. Please try again shortly."
+
+# model name -> time.monotonic() until which we skip it (its daily quota is used up)
+_exhausted_until: dict[str, float] = {}
 log = logging.getLogger("twiggy.llm")
 TextCallback = Callable[[str], Awaitable[None]]
 
@@ -113,6 +126,8 @@ class LLM:
     def __init__(self) -> None:
         s = settings()
         self.model = s.llm_model
+        # Backups for when the main model's daily quota is used up (each Gemini model has its own quota).
+        self.fallbacks = [m.strip() for m in s.llm_fallback_models.split(",") if m.strip() and m.strip() != s.llm_model]
         self.is_ollama = "11434" in s.llm_base_url or "ollama" in s.llm_base_url
         # Our own retry loop below waits as long as the provider asks; the SDK's quick retries would only
         # burn the per-minute quota faster, so they are turned off.
@@ -129,24 +144,48 @@ class LLM:
         reply.latency_s = time.perf_counter() - started
         return reply
 
-    # Open the streamed reply. If the provider is rate-limited or busy (429/5xx), wait and try again:
-    # as long as it asks (retryDelay), otherwise 5s, 10s, 20s, 40s. Nothing has been streamed yet, so a retry is safe.
+    # Open the streamed reply with the main model, or a backup if the main one's daily quota is used up.
+    # Nothing has been streamed yet, so trying again (or with another model) is safe.
     async def start_stream(self, messages: list[dict], tools: list[dict], extra: dict | None):
+        now = time.monotonic()
+        models = [m for m in [self.model, *self.fallbacks] if _exhausted_until.get(m, 0) <= now]
+        for model in models:
+            stream = await self.try_model(model, messages, tools, extra)
+            if stream is not None:
+                return stream
+        raise AppError("LLM_DAILY_LIMIT", DAILY_LIMIT_MESSAGE, 503)
+
+    # One model: retry short waits for per-minute limits and busy servers (as long as it asks, up to 30s).
+    # Returns None when the model's DAILY quota is used up, so the next model can be tried.
+    async def try_model(self, model: str, messages: list[dict], tools: list[dict], extra: dict | None):
         for attempt in range(1, MAX_ATTEMPTS + 1):
             try:
                 return await self.client.chat.completions.create(
-                    model=self.model, messages=messages,
+                    model=model, messages=messages,
                     tools=tools or NOT_GIVEN, tool_choice="auto" if tools else NOT_GIVEN,  # no tools = plain answer
                     temperature=0.2, stream=True, stream_options={"include_usage": True}, extra_body=extra,
                 )
+            except APIConnectionError:
+                log.warning("model %s unreachable (try %d of %d)", model, attempt, MAX_ATTEMPTS)
+                if attempt == MAX_ATTEMPTS:
+                    raise AppError("LLM_UNREACHABLE", UNREACHABLE_MESSAGE, 503) from None
+                await asyncio.sleep(2 * attempt)
             except APIStatusError as e:
-                if e.status_code not in RETRY_STATUSES or attempt == MAX_ATTEMPTS:
+                if e.status_code == 429 and DAILY_QUOTA.search(str(getattr(e, "body", "")) + str(e)):
+                    log.warning("model %s: free DAILY quota used up; skipping it for %d min",
+                                model, SKIP_EXHAUSTED_SECONDS // 60)
+                    _exhausted_until[model] = time.monotonic() + SKIP_EXHAUSTED_SECONDS
+                    return None
+                if e.status_code not in RETRY_STATUSES:
                     raise
+                if attempt == MAX_ATTEMPTS:
+                    raise AppError("LLM_BUSY", BUSY_MESSAGE, 503) from None
                 wait = retry_wait(e, attempt)
-                log.warning("model %s answered %d (%s); waiting %.0fs before try %d of %d", self.model,
+                log.warning("model %s answered %d (%s); waiting %.0fs before try %d of %d", model,
                             e.status_code, "rate limit" if isinstance(e, RateLimitError) else "busy", wait,
                             attempt + 1, MAX_ATTEMPTS)
                 await asyncio.sleep(wait)
+        return None
 
 
 # How long to wait before the next try: the provider's own retryDelay if it gave one, else doubling from 5s.

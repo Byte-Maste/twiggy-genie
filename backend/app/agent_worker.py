@@ -198,7 +198,7 @@ class AgentPool:
                 await self.report_error(job, "AGENT_TIMEOUT", "Genie took too long.")
             except Exception as e:
                 log.exception("user=%s convo=%s turn crashed in worker %s", short_id(convo.user_id), convo.id, n)
-                await self.report_error(job, "AGENT_ERROR", str(e)[:300])
+                await self.report_error(job, "AGENT_ERROR", "Something went wrong on our side. Please try again.")
             finally:
                 convo.busy = False
                 convo.last_used = time.monotonic()

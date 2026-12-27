@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     llm_base_url: str = "http://127.0.0.1:11434/v1"
     llm_model: str = "qwen3:4b"
     llm_api_key: str = "ollama"
+    llm_fallback_models: str = ""  # comma-separated backups used when LLM_MODEL's daily quota is used up
 
     eval_token_enabled: bool = True
     google_client_id: str | None = None  # Google sign-in (OAuth client id); unset = the Google button is hidden

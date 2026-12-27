@@ -251,7 +251,7 @@ dataset can't fulfil (now checked against the data). Every number is in [Evals](
 
 ## Tests
 
-`cd backend && python -m pytest` runs **192 tests** over real HTTP and a disposable PostgreSQL database. Nothing
+`cd backend && python -m pytest` runs **198 tests** over real HTTP and a disposable PostgreSQL database. Nothing
 under test is mocked. They cover:
 - every way a confirmation id can be wrong (made up, expired, reused, someone else's, cart or address changed);
 - 5 simultaneous `place_order` calls producing exactly one order;
@@ -370,3 +370,7 @@ now gives the Hinglish line too. An English spot check after the change (intents
   saved in Postgres and resumes after a restart).
 - Hinglish yes and no words are a fixed list (`order_guard.py`). An unusual way of saying yes just means Genie asks
   again; it never places an order on an unclear answer. Hindi in Devanagari script isn't covered by these word lists.
+- The live demo runs on Gemini's **free tier**: about 500 model requests per day per model, and one Genie message
+  takes 2–5 of them. When the daily quota is used up, Genie says so plainly and gives the reset time (midnight US
+  Pacific) instead of an error code. It also switches to backup models first if `LLM_FALLBACK_MODELS` is set,
+  because each Gemini model has its own quota. A paid key removes the limit.
