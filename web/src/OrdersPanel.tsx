@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Package } from "lucide-react";
 import { api, getToken, type Order, type OrderStatus } from "./api";
 
-const STEPS: OrderStatus[] = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"];
+export const STEPS: OrderStatus[] = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"];
 const FINISHED: OrderStatus[] = ["DELIVERED", "CANCELLED"];
 
 // "OUT_FOR_DELIVERY" -> "Out for delivery"

@@ -58,3 +58,65 @@ async def end_conversation(conversation_id: str, user_id: UUID) -> bool:
         conversation_id, user_id,
     )
     return bool(done)
+
+
+# ---------- reading chats back for the web app ----------
+
+TITLE_LENGTH = 60
+
+
+# This user's chats, newest first: the first message as a title, how many messages they sent, ended or not.
+async def list_conversations(user_id: UUID, limit: int = 30) -> list[dict]:
+    rows = await database.pool().fetch(
+        """SELECT c.id, c.created_at, c.updated_at, c.ended_at IS NOT NULL AS ended,
+                  first.content ->> 'content' AS first_message,
+                  (SELECT count(*) FROM chat_messages m
+                    WHERE m.conversation_id = c.id AND m.role = 'user') AS messages
+           FROM conversations c
+           LEFT JOIN LATERAL (
+               SELECT content FROM chat_messages m
+               WHERE m.conversation_id = c.id AND m.role = 'user' ORDER BY m.id LIMIT 1
+           ) first ON true
+           WHERE c.user_id = $1
+           ORDER BY c.updated_at DESC
+           LIMIT $2""",
+        user_id, limit,
+    )
+    return [{"id": r["id"], "title": clip_title(r["first_message"]), "created_at": r["created_at"],
+             "updated_at": r["updated_at"], "ended": r["ended"], "messages": r["messages"]} for r in rows]
+
+
+# "a very long first message ..." -> at most 60 characters on one line.
+def clip_title(text: str | None) -> str:
+    one_line = " ".join((text or "").split())
+    if not one_line:
+        return "New chat"
+    return one_line if len(one_line) <= TITLE_LENGTH else one_line[: TITLE_LENGTH - 1].rstrip() + "…"
+
+
+# One saved message as the web app shows it, or None for rows people don't see (tool calls and results).
+def display_message(role: str, content: dict, at) -> dict | None:
+    if role == "user":
+        return {"role": "user", "text": str(content.get("content") or ""), "at": at}
+    if role == "assistant" and content.get("content"):
+        return {"role": "genie", "text": str(content["content"]), "at": at}
+    if role == "error":
+        return {"role": "error", "text": str(content.get("message") or "This turn failed."), "at": at}
+    return None
+
+
+# A chat's messages for display, oldest first. None if it doesn't exist or belongs to someone else.
+async def conversation_messages(conversation_id: str, user_id: UUID) -> dict | None:
+    pool = database.pool()
+    convo = await pool.fetchrow(
+        "SELECT ended_at IS NOT NULL AS ended FROM conversations WHERE id = $1 AND user_id = $2",
+        conversation_id, user_id,
+    )
+    if convo is None:
+        return None
+    rows = await pool.fetch(
+        "SELECT role, content, created_at FROM chat_messages WHERE conversation_id = $1 ORDER BY id",
+        conversation_id,
+    )
+    messages = [m for r in rows if (m := display_message(r["role"], r["content"], r["created_at"])) is not None]
+    return {"id": conversation_id, "ended": convo["ended"], "messages": messages}

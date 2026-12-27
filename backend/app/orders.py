@@ -323,8 +323,9 @@ async def place_route(body: PlaceOrderIn, user: CurrentUser = Depends(current_us
 
 # GET /api/orders
 @router.get("", response_model=list[OrderOut])
-async def list_route(user: CurrentUser = Depends(current_user)) -> list[OrderOut]:
-    return await list_orders(user.id)
+async def list_route(limit: int = Query(20, ge=1, le=100),
+                     user: CurrentUser = Depends(current_user)) -> list[OrderOut]:
+    return await list_orders(user.id, limit)
 
 
 # GET /api/orders/history: the user's usual dishes and recent orders (must come before /{order_id}).

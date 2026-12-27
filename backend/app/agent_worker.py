@@ -234,13 +234,24 @@ class AgentPool:
                  f" FAILED=[{', '.join(failed)}]" if failed else "", clip(result.reply))
         return result
 
-    # Tell the caller, and keep an honest record in the chat history.
+    # Tell the caller, and keep an honest record in the chat history: the user's message, then the error.
     async def report_error(self, job: Job, code: str, message: str) -> None:
         log.warning("user=%s convo=%s turn FAILED code=%s | %s", short_id(job.convo.user_id), job.convo.id, code,
                     clip(message))
         with contextlib.suppress(Exception):
+            await self.keep_user_message(job.convo)
             await chat_history.save_error(job.convo.id, code, message)
         await job.events.put({"type": ERROR, "code": code, "message": message})
+
+    # A turn failed part-way: keep what the user said, drop the half-finished tool steps (a tool call without its
+    # result would make the model reject the next request), and save the user's message before the error.
+    async def keep_user_message(self, convo: Conversation) -> None:
+        history = convo.session.history
+        said = [m for m in history[convo.saved_count:] if m.get("role") == "user"]
+        del history[convo.saved_count:]
+        history.extend(said)
+        await chat_history.save_messages(convo.id, said)
+        convo.saved_count = len(history)
 
     # Every so often, close conversations nobody has used for AGENT_IDLE_SECONDS (they can still resume).
     async def reaper(self) -> None:

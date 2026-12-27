@@ -78,6 +78,16 @@ sign-in; the **?** in the top bar opens it again. The chat's start screen shows:
 
 The cart and your orders update live on the right.
 
+**Saved chats and past orders.** Every message is saved in Postgres (`conversations`, `chat_messages`) as the chat
+goes. A failed turn keeps the user's message and then the error, in order.
+- **Your chats** (left sidebar): every chat, newest first. Reopen one to read it and carry on. The chat on screen
+  comes back after a refresh. Ended chats can be read but not continued.
+  API: `GET /api/chat` and `GET /api/chat/{id}/messages`. Another user's chat answers 404, the same as a missing one.
+- **Orders tab:** every past order with date, items, total and status. **Order again** opens a new chat with the
+  same dishes. The server re-checks diet, allergens and opening hours, and nothing is ordered until you say yes to
+  the preview. API: `GET /api/orders?limit=` (up to 100).
+- Genie itself knows past orders through `get_order_history` (your usual dish and recent orders).
+
 **Google sign-in** (`google_auth.py`): the official Google button gives the browser a signed ID token. The server
 checks the signature against Google's public keys, that it was issued for our client id, that it hasn't expired,
 and that the email is verified. Only a Client ID is needed, no secret. See [docs/DEPLOY.md](docs/DEPLOY.md). A new
@@ -251,7 +261,7 @@ dataset can't fulfil (now checked against the data). Every number is in [Evals](
 
 ## Tests
 
-`cd backend && python -m pytest` runs **198 tests** over real HTTP and a disposable PostgreSQL database. Nothing
+`cd backend && python -m pytest` runs **205 tests** over real HTTP and a disposable PostgreSQL database. Nothing
 under test is mocked. They cover:
 - every way a confirmation id can be wrong (made up, expired, reused, someone else's, cart or address changed);
 - 5 simultaneous `place_order` calls producing exactly one order;

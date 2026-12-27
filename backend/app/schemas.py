@@ -302,3 +302,26 @@ class Suggestions(BaseModel):
     weather: WeatherNow | None = Field(description="Current weather in the user's city; null if unavailable")
     suggestions: list[Suggestion]
     note: str
+
+
+# ---------- saved chats (for the web app's chat history) ----------
+
+class ConversationSummary(BaseModel):
+    id: str
+    title: str = Field(description="The first message, shortened")
+    created_at: datetime
+    updated_at: datetime
+    ended: bool
+    messages: int = Field(description="How many messages the user sent")
+
+
+class ChatMessageOut(BaseModel):
+    role: Literal["user", "genie", "error"]
+    text: str
+    at: datetime
+
+
+class ConversationOut(BaseModel):
+    id: str
+    ended: bool = Field(description="Ended chats can be read but not continued")
+    messages: list[ChatMessageOut]

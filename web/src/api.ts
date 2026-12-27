@@ -91,6 +91,28 @@ export interface Suggestions {
   suggestions: { title: string; reason: string; dishes: SuggestedDish[] }[];
 }
 
+// A saved chat (GET /api/chat) and one read back (GET /api/chat/{id}/messages).
+export interface ConversationSummary {
+  id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+  ended: boolean;
+  messages: number;
+}
+
+export interface ChatMessageOut {
+  role: "user" | "genie" | "error";
+  text: string;
+  at: string;
+}
+
+export interface ConversationOut {
+  id: string;
+  ended: boolean;
+  messages: ChatMessageOut[];
+}
+
 export interface ApiToken {
   id: string;
   label: string;

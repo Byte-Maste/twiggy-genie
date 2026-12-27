@@ -1,19 +1,21 @@
-// App: signed out -> the sign-in page. Signed in -> the top bar (Chat / Profile / MCP tokens) and the page.
+// App: signed out -> the sign-in page. Signed in -> the top bar (Chat / Orders / Profile / MCP tokens) and the page.
 // New users see the welcome guide once; the "?" button opens it again.
 
 import { useEffect, useState } from "react";
-import { CircleHelp, KeyRound, LogOut, MessageSquareText, UserRound } from "lucide-react";
+import { CircleHelp, KeyRound, LogOut, MessageSquareText, Package, UserRound } from "lucide-react";
 import { ApiError, api, getToken, setToken, type Profile } from "./api";
 import { AuthPage } from "./AuthPage";
-import { ChatPage } from "./ChatPage";
+import { ChatPage, saveConversation } from "./ChatPage";
 import { GuideTour, guideSeen } from "./GuideTour";
+import { OrdersPage } from "./OrdersPage";
 import { ProfilePage } from "./ProfilePage";
 import { TokensPage } from "./TokensPage";
 
-type Page = "chat" | "profile" | "tokens";
+type Page = "chat" | "orders" | "profile" | "tokens";
 
 const TABS = [
   { page: "chat" as const, label: "Chat", icon: MessageSquareText },
+  { page: "orders" as const, label: "Orders", icon: Package },
   { page: "profile" as const, label: "Profile", icon: UserRound },
   { page: "tokens" as const, label: "MCP tokens", icon: KeyRound },
 ];
@@ -25,6 +27,14 @@ export function App() {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [page, setPage] = useState<Page>("chat");
   const [guideOpen, setGuideOpen] = useState(false);
+  const [pendingMessage, setPendingMessage] = useState<string | null>(null);   // "Order again", for the chat
+
+  // "Order again": open a new chat and let Genie take it from there (preview and "yes" still needed).
+  function orderAgain(message: string) {
+    saveConversation(null);
+    setPendingMessage(message);
+    setPage("chat");
+  }
 
   // Load the profile after signing in. A 401 means the saved token is no longer valid.
   useEffect(() => {
@@ -47,6 +57,7 @@ export function App() {
       // already invalid: nothing to revoke
     }
     setToken(null);
+    saveConversation(null);   // the next person on this browser starts with a new chat
     setProfile(null);
     setPage("chat");
     setSignedIn(false);
@@ -63,7 +74,7 @@ export function App() {
         <nav className="tabs" aria-label="Main">
           {TABS.map(({ page: p, label, icon: Icon }) => (
             <button key={p} className={page === p ? "tab active" : "tab"} onClick={() => setPage(p)}
-                    aria-current={page === p ? "page" : undefined}>
+                    aria-current={page === p ? "page" : undefined} aria-label={label} title={label}>
               <Icon size={16} aria-hidden="true" /> <span>{label}</span>
             </button>
           ))}
@@ -88,7 +99,10 @@ export function App() {
 
       <main className="content">
         {!profile && <div className="loading-page"><span className="spinner" /> Loading your profile…</div>}
-        {profile && page === "chat" && <ChatPage profile={profile} />}
+        {profile && page === "chat" && (
+          <ChatPage profile={profile} pendingMessage={pendingMessage} onPendingSent={() => setPendingMessage(null)} />
+        )}
+        {profile && page === "orders" && <OrdersPage onOrderAgain={orderAgain} />}
         {profile && page === "profile" && <ProfilePage profile={profile} onSaved={setProfile} />}
         {profile && page === "tokens" && <TokensPage />}
       </main>

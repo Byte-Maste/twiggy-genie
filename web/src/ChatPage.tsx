@@ -1,11 +1,13 @@
 // Chat page: talk to Genie. Replies stream in with a visible tool trace; the cart and orders update live.
 // Genie decides nothing about safety here: the server and the order guard enforce every rule.
+// Chats are saved on the server: the open chat comes back after a refresh, and older ones are in the sidebar.
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { CloudSun, History, Mic, SendHorizontal, Sparkles, Square, Volume2, VolumeX } from "lucide-react";
-import { api, type Cart, type Order, type OrderHistory, type OrderStatus, type Preview, type Profile, type Suggestions,
-         type UsualDish } from "./api";
+import { CloudSun, History, Mic, PanelLeft, SendHorizontal, SquarePen, Sparkles, Square, Volume2, VolumeX } from "lucide-react";
+import { api, type Cart, type ConversationOut, type Order, type OrderHistory, type OrderStatus, type Preview,
+         type Profile, type Suggestions, type UsualDish } from "./api";
 import { CartPanel } from "./CartPanel";
+import { ChatHistory } from "./ChatHistory";
 import { sendChat, type GenieEvent } from "./chatStream";
 import { OrdersPanel, statusLabel } from "./OrdersPanel";
 import { PreviewCard } from "./PreviewCard";
@@ -28,6 +30,26 @@ function saveSpeakSetting(on: boolean): void {
     localStorage.setItem(SPEAK_KEY, on ? "1" : "0");
   } catch {
     // not remembered across reloads; that's fine
+  }
+}
+
+// The open chat's id, so a page refresh shows the same chat again. Cleared on sign-out.
+const CONVO_KEY = "twiggy_conversation";
+
+function loadSavedConversation(): string | null {
+  try {
+    return localStorage.getItem(CONVO_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function saveConversation(id: string | null): void {
+  try {
+    if (id) localStorage.setItem(CONVO_KEY, id);
+    else localStorage.removeItem(CONVO_KEY);
+  } catch {
+    // a refresh will just start a new chat
   }
 }
 
@@ -76,14 +98,33 @@ function message(role: ChatMessage["role"], text: string, extra: Partial<ChatMes
   return { id: nextId++, role, text, trace: [], ...extra };
 }
 
-export function ChatPage({ profile }: { profile: Profile }) {
-  const [messages, setMessages] = useState<ChatMessage[]>(() => [
-    message("genie", `Hi${profile.name ? " " + profile.name : ""}! What would you like to eat? I'll stick to your `
-      + `${profile.diet} diet${profile.allergens.length ? ` and avoid ${profile.allergens.join(", ")}` : ""}.`),
-  ]);
+// The greeting every chat starts with.
+function greeting(profile: Profile): ChatMessage {
+  return message("genie", `Hi${profile.name ? " " + profile.name : ""}! What would you like to eat? I'll stick to your `
+    + `${profile.diet} diet${profile.allergens.length ? ` and avoid ${profile.allergens.join(", ")}` : ""}.`);
+}
+
+// A saved chat from the server -> chat bubbles (after the greeting).
+function savedMessages(profile: Profile, convo: ConversationOut): ChatMessage[] {
+  return [greeting(profile), ...convo.messages.map((m) =>
+    m.role === "error" ? message("genie", m.text, { error: true }) : message(m.role, m.text))];
+}
+
+interface Props {
+  profile: Profile;
+  pendingMessage: string | null;   // e.g. "Order again from ..." from the Orders tab: sent once, then cleared
+  onPendingSent: () => void;
+}
+
+export function ChatPage({ profile, pendingMessage, onPendingSent }: Props) {
+  const [messages, setMessages] = useState<ChatMessage[]>(() => [greeting(profile)]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
-  const [conversationId, setConversationId] = useState<string | null>(null);
+  const [conversationId, setConversationIdState] = useState<string | null>(null);
+  const convoRef = useRef<string | null>(null);   // the same id, for code that runs after a state change
+  const [ended, setEnded] = useState(false);       // an ended chat can be read but not continued
+  const [historyVersion, setHistoryVersion] = useState(0);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [cart, setCart] = useState<Cart | null>(null);
   const [placedIds, setPlacedIds] = useState<string[]>([]);    // confirmation ids that became orders
   const [ordersVersion, setOrdersVersion] = useState(0);
@@ -96,6 +137,53 @@ export function ChatPage({ profile }: { profile: Profile }) {
   const latestPreviewRef = useRef<string | undefined>(undefined);  // the newest confirmation id seen
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  // Set the open chat (state, ref and the saved id for refreshes).
+  function setConversationId(id: string | null) {
+    convoRef.current = id;
+    setConversationIdState(id);
+    saveConversation(id);
+  }
+
+  // Show a saved chat and continue it. A chat that's gone (or someone else's) just starts a new one.
+  async function openConversation(id: string) {
+    setHistoryOpen(false);
+    if (busy) return;
+    try {
+      const convo = await api<ConversationOut>(`/chat/${encodeURIComponent(id)}/messages`);
+      setMessages(savedMessages(profile, convo));
+      setConversationId(convo.id);
+      setEnded(convo.ended);
+      latestPreviewRef.current = undefined;
+    } catch {
+      newChat();
+    }
+  }
+
+  // Start a fresh chat (the old one stays in the sidebar).
+  function newChat() {
+    setHistoryOpen(false);
+    setMessages([greeting(profile)]);
+    setConversationId(null);
+    setEnded(false);
+    setPlacedIds([]);
+    latestPreviewRef.current = undefined;
+    inputRef.current?.focus();
+  }
+
+  // After a refresh: reopen the chat that was open.
+  useEffect(() => {
+    const saved = loadSavedConversation();
+    if (saved) openConversation(saved);
+  }, []);
+
+  // "Order again" from the Orders tab: send it once (in a new chat if this one has ended).
+  useEffect(() => {
+    if (!pendingMessage || busy) return;
+    if (ended) newChat();
+    send(pendingMessage);
+    onPendingSent();
+  }, [pendingMessage, busy]);   // if Genie was busy, this runs again when it's free
 
   // Preference memory: the user's usual dish (only one the server says they can still have today).
   useEffect(() => {
@@ -169,10 +257,12 @@ export function ChatPage({ profile }: { profile: Profile }) {
           stats: `${data.llm_calls} model call${data.llm_calls === 1 ? "" : "s"} · ${data.latency_s.toFixed(1)}s`,
         }));
         if (speakRef.current) speak(data.reply);   // voice out: read the final reply aloud
+        setHistoryVersion((v) => v + 1);             // the sidebar shows this chat at the top
         break;
       case "error":
         update(replyId, (m) => ({ ...m, text: data.message, pending: false, error: true }));
         if (data.code === "NOT_FOUND" || data.code === "CONVERSATION_ENDED") setConversationId(null);
+        setHistoryVersion((v) => v + 1);
         break;
     }
   }
@@ -195,7 +285,7 @@ export function ChatPage({ profile }: { profile: Profile }) {
     setInput("");
     setBusy(true);
     try {
-      await sendChat(trimmed, conversationId, (event) => handleEvent(reply.id, event));
+      await sendChat(trimmed, convoRef.current, (event) => handleEvent(reply.id, event));
     } catch {
       update(reply.id, (m) => ({ ...m, text: "Couldn't reach Genie. Is the server running?", pending: false, error: true }));
     } finally {
@@ -268,7 +358,13 @@ export function ChatPage({ profile }: { profile: Profile }) {
 
   return (
     <div className="chat-layout">
+      <ChatHistory activeId={conversationId} version={historyVersion} open={historyOpen}
+                   onClose={() => setHistoryOpen(false)} onOpen={openConversation} onNew={newChat} />
       <section className="chat">
+        <div className="chat-toolbar">
+          <button className="ghost" onClick={() => setHistoryOpen(true)}><PanelLeft size={16} aria-hidden="true" /> History</button>
+          <button className="ghost" onClick={newChat}><SquarePen size={16} aria-hidden="true" /> New chat</button>
+        </div>
         <div className="messages">
           {messages.map((m) => (
             <div key={m.id} className={`bubble ${m.role}${m.error ? " error" : ""}`}>
@@ -318,10 +414,15 @@ export function ChatPage({ profile }: { profile: Profile }) {
               </div>
             </div>
           )}
+          {ended && (
+            <div className="ended-note">
+              This chat has ended. <button className="link" onClick={newChat}>Start a new one</button>
+            </div>
+          )}
           <div ref={bottomRef} />
         </div>
 
-        <form className="composer" onSubmit={onSubmit}>
+        <form className="composer" onSubmit={onSubmit} aria-disabled={ended}>
           <button type="button" className={listening ? "icon-button listening" : "icon-button"} onClick={toggleListening}
                   disabled={busy} aria-pressed={listening} aria-label={listening ? "Stop listening" : "Speak your order"}
                   title={!canListen() ? "Voice input needs Chrome, Edge or Safari"
@@ -329,7 +430,8 @@ export function ChatPage({ profile }: { profile: Profile }) {
             {listening ? <Square size={16} aria-hidden="true" /> : <Mic size={18} aria-hidden="true" />}
           </button>
           <input ref={inputRef} value={input} onChange={(e) => setInput(e.target.value)} maxLength={2000}
-                 placeholder={listening ? "Listening…" : "e.g. paneer biryani under ₹400, no dairy"} disabled={busy} autoFocus />
+                 placeholder={ended ? "This chat has ended" : listening ? "Listening…" : "e.g. paneer biryani under ₹400, no dairy"}
+                 disabled={busy || ended} autoFocus />
           {canSpeak() && (
             <button type="button" className={speakReplies ? "icon-button on" : "icon-button"} onClick={toggleSpeaking}
                     aria-pressed={speakReplies} aria-label="Speak replies"

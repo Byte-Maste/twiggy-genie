@@ -14,52 +14,9 @@ import pytest
 
 from app.genie_agent import GenieSession
 from app.llm_client import LLMReply
+from tests.conftest import ScriptedLLM  # the scripted model (shared with other chat tests)
 
 pytestmark = pytest.mark.usefixtures("live")
-
-
-class ScriptedLLM:
-    """Turn = one tool call (view_cart), then a reply. Sleeps to make concurrency observable."""
-    live_calls = 0
-    peak_calls = 0
-    lock = threading.Lock()
-
-    def __init__(self, delay: float = 0.4):
-        self.delay = delay
-        self.model = "scripted"
-
-    async def chat(self, messages, tools, on_text=None):
-        import asyncio
-        cls = ScriptedLLM
-        with cls.lock:
-            cls.live_calls += 1
-            cls.peak_calls = max(cls.peak_calls, cls.live_calls)
-        try:
-            await asyncio.sleep(self.delay)
-        finally:
-            with cls.lock:
-                cls.live_calls -= 1
-        if messages[-1]["role"] == "user" and tools:
-            call = SimpleNamespace(id="call_1", function=SimpleNamespace(name="view_cart", arguments="{}"),
-                                   model_dump=lambda: {"id": "call_1", "type": "function",
-                                                       "function": {"name": "view_cart", "arguments": "{}"}})
-            return LLMReply(content="", tool_calls=[call], prompt_tokens=10, completion_tokens=5)
-        reply = "Your cart is empty. What would you like?"
-        if on_text:  # stream the answer in pieces, like a real model
-            for piece in ("Your cart ", "is empty. ", "What would you like?"):
-                await on_text(piece)
-        return LLMReply(content=reply, tool_calls=[], prompt_tokens=10, completion_tokens=8)
-
-
-@pytest.fixture
-def scripted(live):
-    pool = live.app.state.agent_pool
-    original = pool.session_factory
-    pool.session_factory = lambda token: GenieSession(token, llm=ScriptedLLM())
-    ScriptedLLM.peak_calls = 0
-    pool.peak_turns = 0
-    yield pool
-    pool.session_factory = original
 
 
 def chat(live, token, message, conversation_id=None):
