@@ -43,6 +43,10 @@ class Settings(BaseSettings):
     render_external_url: str | None = None
     keep_alive_minutes: float = Field(default=10, gt=0)
 
+    # Time-and-weather suggestions (suggestions.py): weather from Open-Meteo, cached per city.
+    weather_enabled: bool = True
+    weather_cache_minutes: float = Field(default=30, gt=0)
+
     self_url: str = "http://127.0.0.1:8000"
     data_dir: Path = REPO_ROOT / "data"
     web_dist_dir: Path = REPO_ROOT / "web" / "dist"  # the built React app, served at /app

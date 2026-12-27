@@ -27,6 +27,7 @@ log = logging.getLogger("twiggy.genie")
 MAX_STEPS = 8
 MAX_HISTORY_MESSAGES = 24
 CART_CHANGING_TOOLS = {"add_to_cart", "update_cart_item"}
+SUGGESTIONS_REFRESH_SECONDS = 600  # time-of-day and weather ideas are reloaded at most every 10 minutes
 
 # Words small models wrongly put in name/dish fields, and the real cuisines
 GENERIC_WORDS = {"spicy", "very spicy", "hot", "mild", "light", "food", "something", "anything", "veg",
@@ -171,6 +172,8 @@ class GenieSession:
         self.last_preview: dict | None = None
         self.usual: list[dict] = []          # the user's usual dishes (preference memory)
         self.refresh_usual = True            # load them on the first turn and after each new order
+        self.moment: dict | None = None      # time-of-day and weather ideas (get_suggestions)
+        self.moment_loaded_at = 0.0          # time.monotonic() of the last load
         self.who = "user=- convo=-"  # set by the agent worker, so log lines say whose chat this is
         self.cart: dict = {}
 
@@ -263,6 +266,14 @@ class GenieSession:
             self.usual = history.get("usual", [])
             self.refresh_usual = False
 
+    # Time and weather: fetch ideas for right now (first turn, then at most every 10 minutes).
+    async def load_moment(self) -> None:
+        if self.moment is not None and time.monotonic() - self.moment_loaded_at < SUGGESTIONS_REFRESH_SECONDS:
+            return
+        ok, data = await self.mcp.call("get_suggestions", {})
+        if ok and isinstance(data, dict):
+            self.moment, self.moment_loaded_at = data, time.monotonic()
+
     # A reply must be words. Small or busy models sometimes return a fragment like "]}" or nothing useful.
     def ensure_readable_reply(self, reply: str) -> str:
         if is_readable(reply):
@@ -299,6 +310,7 @@ class GenieSession:
         self.gate.on_user_message(user_text, self.turn_no)
         ok, cart = await self.mcp.call("view_cart", {})
         await self.load_usual()
+        await self.load_moment()
         self.cart = cart if ok and isinstance(cart, dict) else {}
         note = clarification_note(user_text, cart_empty=not self.cart.get("items"), has_history=bool(self.history))
         self.history.append({"role": "user", "content": user_text})
@@ -306,7 +318,8 @@ class GenieSession:
 
         # Chained tool calling: ask the model, run its tools, repeat until it answers in words.
         for _step in range(MAX_STEPS):
-            messages = [{"role": "system", "content": system_prompt(self.profile, self.cart, note, self.usual)},
+            messages = [{"role": "system", "content": system_prompt(self.profile, self.cart, note, self.usual,
+                                                                     self.moment)},
                         *self.recent_history()]
             # Stream the reply text to the UI as it is written.
             reply = await self.llm.chat(messages, [] if note else self.tools,

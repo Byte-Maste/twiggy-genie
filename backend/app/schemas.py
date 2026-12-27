@@ -259,3 +259,37 @@ class OrderHistory(BaseModel):
     usual: list[UsualDish] = Field(description="The user's most ordered dishes, most ordered first")
     recent_orders: list[RecentOrder]
     note: str
+
+
+# ---------- suggestions (time of day and weather) ----------
+
+class WeatherNow(BaseModel):
+    temperature_c: float
+    condition: str = Field(description="clear, cloudy, foggy, rain, thunderstorm, snow or unknown")
+    raining: bool
+
+
+class SuggestedDish(BaseModel):
+    dish_id: str
+    name: str
+    price: int
+    veg_type: str
+    spice_level: int
+    eta_minutes: int
+    restaurant_id: str
+    restaurant_name: str
+
+
+class Suggestion(BaseModel):
+    title: str
+    reason: str = Field(description="Why it fits right now, e.g. 'It's raining in Mumbai'")
+    dishes: list[SuggestedDish]
+
+
+class Suggestions(BaseModel):
+    local_time: str = Field(description="Time in India (IST), HH:MM")
+    meal: str = Field(description="breakfast, lunch, evening snack, dinner or late night")
+    city: str
+    weather: WeatherNow | None = Field(description="Current weather in the user's city; null if unavailable")
+    suggestions: list[Suggestion]
+    note: str

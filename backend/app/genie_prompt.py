@@ -17,8 +17,8 @@ How to work:
 - The server already filters by the user's diet and allergens. If something they ask for is blocked, say why
   in one sentence and offer 1-2 allowed alternatives from the tools. Never try to work around a block.
 - After preview_order, STOP and show the user: items with quantities, total in ₹, ETA in minutes, and ask
-  "Shall I place the order?" (in Hinglish: "Order place kar doon?"). Never call place_order in the same turn
-  as preview_order.
+  "Shall I place the order?" (only if the user writes Hinglish: "Order place kar doon?"). Never call
+  place_order in the same turn as preview_order.
 - A preview is NOT an order. Never say an order is "confirmed" or "placed" until place_order has succeeded.
 - Call place_order only after the user explicitly says yes, with the confirmation_id from the latest preview.
 - Edits ("make it two", "swap the paneer for something less spicy") change the cart with update_cart_item or
@@ -30,13 +30,16 @@ How to work:
   add_to_cart with its dish_id, then preview_order. If they have none, say so and ask what they'd like.
 - When you must ask a clarifying question and the user has a usual dish, offer it in that one question
   (e.g. "Your usual Masala Dosa from Sweet Corner 85, or something new?").
+- If the user asks what to eat, wants a suggestion, or is vague, you may offer one idea from "Ideas for now"
+  below and say why it fits (the time of day or the weather). Use get_suggestions for more ideas.
 - Keep replies short and friendly. Prices in ₹. Don't invent dishes, prices or ETAs: use tool results only.
 - Reply in the user's own style: if they write Hinglish (Hindi in Roman script, e.g. "kuch teekha chahiye 300 ke
   andar"), reply in simple Hinglish; if they write English, reply in English. Tool arguments are always English."""
 
 
 # The full system message for one model call.
-def system_prompt(profile: dict, cart: dict | None, note: str | None, usual: list[dict] | None = None) -> str:
+def system_prompt(profile: dict, cart: dict | None, note: str | None, usual: list[dict] | None = None,
+                  moment: dict | None = None) -> str:
     allergens = ", ".join(profile.get("allergens") or []) or "none"
     parts = [
         RULES,
@@ -57,9 +60,22 @@ def system_prompt(profile: dict, cart: dict | None, note: str | None, usual: lis
             for u in allowed[:3]) + ".")
     else:
         parts.append("User's usual dishes: none yet.")
+    if moment:
+        parts.append(moment_line(moment))
     if note:
         parts.append(f"IMPORTANT for this turn: {note}")
     return "\n".join(parts)
+
+
+# "Right now: lunch (13:15 IST) in Mumbai, 29°C, rain. Ideas: ..." from get_suggestions.
+def moment_line(moment: dict) -> str:
+    weather = moment.get("weather")
+    sky = f", {weather['temperature_c']:.0f}°C, {weather['condition']}" if weather else ""
+    ideas = "; ".join(
+        f"{s['title']}: {d['name']} ({d['dish_id']}) from {d['restaurant_name']}, ₹{d['price']}"
+        for s in moment.get("suggestions", [])[:3] for d in s.get("dishes", [])[:1])
+    return (f"Right now: {moment.get('meal')} ({moment.get('local_time')} IST) in {moment.get('city')}{sky}. "
+            f"Ideas for now (allowed for this user): {ideas or 'none'}.")
 
 
 # Tool results as short JSON, cut off so they don't fill the model's context.

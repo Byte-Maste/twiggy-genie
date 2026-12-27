@@ -75,6 +75,22 @@ export interface OrderHistory {
   usual: UsualDish[];
 }
 
+// Ideas for right now, from the time of day and the weather (every dish is already allowed for the user).
+export interface SuggestedDish {
+  dish_id: string;
+  name: string;
+  price: number;
+  restaurant_name: string;
+}
+
+export interface Suggestions {
+  local_time: string;
+  meal: string;
+  city: string;
+  weather: { temperature_c: number; condition: string; raining: boolean } | null;
+  suggestions: { title: string; reason: string; dishes: SuggestedDish[] }[];
+}
+
 export interface ApiToken {
   id: string;
   label: string;

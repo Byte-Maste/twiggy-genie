@@ -123,6 +123,7 @@ npx @modelcontextprotocol/inspector --cli https://twiggy-genie-d1kl.onrender.com
 | `cancel_order` | Only before preparation starts. |
 | `get_profile` | The user's diet, allergens, city and budget (read only). |
 | `get_order_history` | The user's **usual** dishes (most ordered, each re-checked against today's diet, allergens and opening) and recent orders. Powers "the usual" / "same as last time". |
+| `get_suggestions` | Ideas for right now from the time of day in India and the weather in the user's city (rain, heat, cold). Every dish is already allowed for the user and open. |
 
 Every input and output has a JSON schema. Errors carry stable codes (`POLICY_VIOLATION`, `INVALID_CONFIRMATION`,
 `CONFIRMATION_EXPIRED`, `CONFIRMATION_USED`, `CART_CHANGED_REPREVIEW`, `HIGH_VALUE_CONFIRMATION_REQUIRED`, ...).
@@ -145,12 +146,32 @@ breaks their diet, contains a new allergen, or comes from a closed restaurant is
   Chaat Hub 1?"*
 - The web app shows a one-tap **Your usual** button on the chat's start screen.
 
-## Bonus: voice and Hinglish
+## Bonus: voice, time-and-weather suggestions, Hinglish
 
 **Voice (web app).** 🎤 next to the message box listens once (the browser's speech recognition, `en-IN`) and sends
 what it heard as a normal message. 🔊 reads Genie's replies aloud ("₹272" is read as "272 rupees"). It all runs in the
 browser (`web/src/voice.ts`); browsers without speech recognition (Firefox) just hide the mic. A spoken "yes" is
 still just a "yes" message, so the confirm-first rule is unchanged.
+
+**Time and weather suggestions.** `suggestions.py` takes the time of day in India from the database clock and
+the current weather in the user's city from [Open-Meteo](https://open-meteo.com) (free, no API key, cached for 30
+minutes per city). From those it picks up to three ideas:
+- rain: hot street food;
+- 33°C or more: something light;
+- 18°C or less: something warm and spicy;
+- plus one by meal: South Indian breakfast, thali or biryani for lunch, street-food snacks, North Indian dinner,
+  desserts late at night.
+
+The dishes for each idea come from the same `catalog.search` everything else uses, so they already respect the
+user's diet, allergens, opening hours, delivery range and budget. If no idea finds anything, "Top rated near you" is
+the fallback.
+- **API:** `GET /api/suggestions`, and the MCP tool `get_suggestions`.
+- **Genie** gets a "Right now: lunch (13:15 IST) in Mumbai, 26°C, cloudy. Ideas: …" line, so a vague request or
+  "what should I eat?" gets an answer that fits the moment.
+- **Web app:** the start screen shows "Lunch time · 25°C, cloudy in Bengaluru" and a one-tap chip per idea.
+
+If the weather service is slow or down, suggestions use the time of day only (`WEATHER_ENABLED=false` turns the
+weather off; tests run with it off).
 
 **Hinglish.** Write *"kuch teekha chahiye 300 ke andar"* and Genie searches spicy dishes under ₹300 and replies in
 Hinglish (*"…Order place kar doon?"*). Write English and it replies in English. The language only changes the words:

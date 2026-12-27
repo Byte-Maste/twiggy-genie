@@ -2,7 +2,8 @@
 // Genie decides nothing about safety here: the server and the order guard enforce every rule.
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { api, type Cart, type Order, type OrderHistory, type OrderStatus, type Preview, type Profile, type UsualDish } from "./api";
+import { api, type Cart, type Order, type OrderHistory, type OrderStatus, type Preview, type Profile, type Suggestions,
+         type UsualDish } from "./api";
 import { CartPanel } from "./CartPanel";
 import { sendChat, type GenieEvent } from "./chatStream";
 import { OrdersPanel, statusLabel } from "./OrdersPanel";
@@ -49,6 +50,13 @@ const EXAMPLES = [
 
 let nextId = 1;
 
+// "Lunch time · 26°C, cloudy in Mumbai"
+function momentText(s: Suggestions): string {
+  const meal = s.meal.charAt(0).toUpperCase() + s.meal.slice(1);
+  const sky = s.weather ? ` · ${Math.round(s.weather.temperature_c)}°C, ${s.weather.condition}` : "";
+  return `${meal} time${sky} in ${s.city}`;
+}
+
 // Show the model's **bold** markdown as bold text. Built from React elements, never raw HTML.
 // While the reply is still streaming, a blinking cursor follows the text.
 function RichText({ text, streaming = false }: { text: string; streaming?: boolean }) {
@@ -78,6 +86,7 @@ export function ChatPage({ profile }: { profile: Profile }) {
   const [placedIds, setPlacedIds] = useState<string[]>([]);    // confirmation ids that became orders
   const [ordersVersion, setOrdersVersion] = useState(0);
   const [usual, setUsual] = useState<UsualDish | null>(null);   // the user's usual dish, if still allowed
+  const [ideas, setIdeas] = useState<Suggestions | null>(null);  // time-of-day and weather ideas
   const [listening, setListening] = useState(false);
   const [speakReplies, setSpeakReplies] = useState(loadSpeakSetting);
   const speakRef = useRef(speakReplies);                         // read by the stream handler
@@ -92,6 +101,11 @@ export function ChatPage({ profile }: { profile: Profile }) {
       .then((h) => setUsual(h.usual.find((u) => u.allowed_for_you) ?? null))
       .catch(() => {});
   }, [ordersVersion]);
+
+  // Ideas for right now (time of day and weather), shown on the start screen.
+  useEffect(() => {
+    api<Suggestions>("/suggestions").then(setIdeas).catch(() => {});
+  }, []);
 
   // Show the current cart when the page opens.
   useEffect(() => {
@@ -262,6 +276,20 @@ export function ChatPage({ profile }: { profile: Profile }) {
                 <button className="chip usual" onClick={() => send("order my usual")}>
                   Your usual: {usual.name} from {usual.restaurant_name} · ₹{usual.price} (ordered {usual.times_ordered}×)
                 </button>
+              )}
+              {ideas && ideas.suggestions.length > 0 && (
+                <div className="ideas">
+                  <div className="muted small">{momentText(ideas)}</div>
+                  {ideas.suggestions.map((s) => {
+                    const dish = s.dishes[0];
+                    return (
+                      <button key={s.title} className="chip idea" title={s.reason}
+                              onClick={() => send(`I'd like the ${dish.name} from ${dish.restaurant_name}`)}>
+                        {s.title}: {dish.name} · ₹{dish.price}
+                      </button>
+                    );
+                  })}
+                </div>
               )}
               {EXAMPLES.map((e) => <button key={e} className="chip" onClick={() => send(e)}>{e}</button>)}
             </div>

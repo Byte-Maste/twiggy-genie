@@ -9,7 +9,7 @@ Three parts, one server process:
 
 1. **Commerce API** (FastAPI + PostgreSQL): restaurants, menus, carts, orders, and a simulator that moves orders
    through their lifecycle.
-2. **MCP server** (FastMCP, Streamable HTTP at `/mcp`): the same catalogue, cart and orders as 11 typed tools, with
+2. **MCP server** (FastMCP, Streamable HTTP at `/mcp`): the same catalogue, cart and orders as 12 typed tools, with
    a bearer token per user. Any MCP client can order with them.
 3. **Genie** (our agent): a chat assistant that uses **the same MCP tools, over HTTP**, like any outside client.
 
@@ -32,11 +32,13 @@ flowchart LR
     end
     LLM[("LLM: Gemini / Ollama<br/>OpenAI-compatible")]
     DB[("PostgreSQL<br/>Neon in production")]
+    WX[("Open-Meteo weather<br/>no key, cached")]
     W --> CHAT
     W --> REST
     C --> MCP
     GENIE --> LLM
     SVC --> DB
+    SVC -->|suggestions.py| WX
     SIM --> DB
     SIM --> EVT
     EVT --> W

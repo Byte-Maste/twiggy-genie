@@ -15,11 +15,12 @@ from fastmcp.server.auth import AccessToken, TokenVerifier
 from fastmcp.server.dependencies import get_access_token
 from pydantic import Field
 
-from app import cart, catalog, orders, profile
+from app import cart, catalog, orders, profile, suggestions
 from app.auth import authenticate
 from app.errors import AppError
 from app.logging_config import clip, short_id
-from app.schemas import Cart, Menu, OrderHistory, OrderOut, Preview, ProfileOut, SearchResult, Tracking
+from app.schemas import (Cart, Menu, OrderHistory, OrderOut, Preview, ProfileOut, SearchResult, Suggestions,
+                         Tracking)
 
 T = TypeVar("T")
 log = logging.getLogger("twiggy.mcp")
@@ -224,5 +225,13 @@ def build_mcp() -> FastMCP:
         the restaurant is open today) and their recent orders. Use it for 'the usual', 'same as last time' or to
         suggest something they liked. Only offer dishes with allowed_for_you = true."""
         return await run("get_order_history", orders.order_history(current_user_id()))
+
+    # Tool: ideas for right now, from the time of day and the weather in the user's city.
+    @mcp.tool(annotations=READ_ONLY)
+    async def get_suggestions() -> Suggestions:
+        """Ideas for what to eat right now, from the time of day in India and the current weather in the user's
+        city (e.g. rain -> hot street food, a hot day -> something light, late night -> desserts). Every dish is
+        already allowed for this user and open now. Use it when the user asks what to eat or wants a suggestion."""
+        return await run("get_suggestions", suggestions.suggest(current_user_id()))
 
     return mcp

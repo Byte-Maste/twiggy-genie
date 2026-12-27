@@ -98,6 +98,9 @@ legend { font-size: 0.85rem; color: var(--muted); margin-bottom: 6px; }
 }
 .chip input { display: none; }
 .chip.on { background: var(--red-soft); border-color: var(--red); color: var(--red); }
+.ideas { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; width: 100%; }
+.ideas > .muted { width: 100%; }
+.chip.idea { background: var(--green-soft); border-color: var(--green); color: var(--green); }
 .chip.usual { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
 
 .pill { font-size: 0.75rem; border-radius: 999px; padding: 2px 8px; background: var(--surface-2); color: var(--muted); }

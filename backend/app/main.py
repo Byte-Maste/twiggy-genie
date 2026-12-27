@@ -13,7 +13,8 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastmcp.utilities.lifespan import combine_lifespans
 
-from app import api_tokens, auth, cart, catalog, chat, config, database, eval_token, orders, profile
+from app import (api_tokens, auth, cart, catalog, chat, config, database, eval_token, orders, profile,
+                 suggestions)
 from app.agent_worker import AgentPool
 from app.errors import AppError
 from app.logging_config import setup_logging, short_id
@@ -24,7 +25,7 @@ from app.order_simulator import OrderSimulator
 api_log = logging.getLogger("twiggy.api")
 
 ROUTERS = [auth.router, profile.router, api_tokens.router, eval_token.router,
-           catalog.router, cart.router, orders.router, chat.router]
+           catalog.router, cart.router, orders.router, suggestions.router, chat.router]
 
 
 # Build the app. Tests pass their own settings; the server reads .env.

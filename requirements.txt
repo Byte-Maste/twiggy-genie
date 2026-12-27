@@ -13,3 +13,4 @@ PyJWT==2.15.1
 rapidfuzz==4.0.1
 openai==3.76.1
 requests==2.34.2
+httpx==0.29.0
