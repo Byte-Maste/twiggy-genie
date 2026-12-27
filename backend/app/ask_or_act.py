@@ -25,6 +25,9 @@ EXTRA_ANCHORS = {
     "teekha", "tikha", "teekhi", "mirchi", "meetha", "mithai", "khana", "nashta", "chawal", "dal", "roti",
     "halka", "bhook", "sabzi", "khichdi", "lassi",
 }
+# Browsing words: "list the open restaurants with their menu" is something to act on (a search), not vague.
+# They make Genie search, but never count as asking to ADD something to the cart.
+BROWSE_ANCHORS = {"restaurant", "restaurants", "menu", "menus", "nearby", "open", "dishes", "food", "eat"}
 NOT_ANCHORS = {"regular", "special", "house", "point", "corner", "junction", "express", "royal", "hub",
                "large", "small", "half", "full", "plate"}
 REFERENCE = re.compile(r"\b(make it|same|another|one more|swap|replace|that one|it two|it three|"
@@ -102,7 +105,7 @@ def clarification_note(text: str, cart_empty: bool, has_history: bool) -> str | 
                 "was discussed. Do not call any cart tool. Ask exactly one short question about what they want.")
 
     words = set(re.findall(r"[a-z]+", text.lower()))
-    if not (words & food_words()) and not PRICE_OR_TIME.search(text) and not has_history:
+    if not (words & (food_words() | BROWSE_ANCHORS)) and not PRICE_OR_TIME.search(text) and not has_history:
         return ("The request has no dish, cuisine, restaurant, meal, price or time to act on. Do not search or "
                 "add anything yet. Ask exactly one short question (for example cuisine or budget).")
     return None

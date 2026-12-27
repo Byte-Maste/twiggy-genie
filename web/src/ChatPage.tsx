@@ -5,8 +5,11 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { CloudSun, History, Mic, PanelLeft, SendHorizontal, SquarePen, Sparkles, Square, Volume2, VolumeX } from "lucide-react";
 import { api, type Cart, type ConversationOut, type Order, type OrderHistory, type OrderStatus, type Preview,
-         type Profile, type Suggestions, type UsualDish } from "./api";
+         type Menu, type MenuDish, type Profile, type SearchResult, type Suggestions, type UsualDish } from "./api";
 import { CartPanel } from "./CartPanel";
+import { MenuCard } from "./MenuCard";
+import { RestaurantCards } from "./RestaurantCards";
+import { FoodPhoto, dishPhoto } from "./photos";
 import { ChatHistory } from "./ChatHistory";
 import { sendChat, type GenieEvent } from "./chatStream";
 import { OrdersPanel, statusLabel } from "./OrdersPanel";
@@ -59,6 +62,7 @@ interface ChatMessage {
   text: string;
   trace: TraceItem[];
   preview?: Preview;
+  results?: { tool: string; data: unknown }[];   // search results and menus, shown as cards
   pending?: boolean;
   error?: boolean;
   stats?: string;
@@ -237,6 +241,10 @@ export function ChatPage({ profile, pendingMessage, onPendingSent }: Props) {
           return { ...m, trace };
         });
         break;
+      case "results":
+        // Restaurants or a menu from Genie's tools, shown as cards with photos.
+        update(replyId, (m) => ({ ...m, results: [...(m.results ?? []), { tool: data.tool, data: data.data }] }));
+        break;
       case "cart":
         setCart(data.cart);
         break;
@@ -293,6 +301,11 @@ export function ChatPage({ profile, pendingMessage, onPendingSent }: Props) {
       setBusy(false);
       inputRef.current?.focus();
     }
+  }
+
+  // "Add" on a menu card: ask Genie in the chat (the server checks the dish again; the preview still comes first).
+  function addFromMenu(dish: MenuDish, restaurantName: string) {
+    send(`Add 1 × ${dish.name} (${dish.id}) from ${restaurantName}`);
   }
 
   // Live order updates go into the chat too.
@@ -367,8 +380,12 @@ export function ChatPage({ profile, pendingMessage, onPendingSent }: Props) {
         </div>
         <div className="messages">
           {messages.map((m) => (
-            <div key={m.id} className={`bubble ${m.role}${m.error ? " error" : ""}`}>
+            <div key={m.id} className={`bubble ${m.role}${m.error ? " error" : ""}${m.results?.length ? " wide" : ""}`}>
               {m.role === "genie" && <ToolTrace items={m.trace} live={!!m.pending} />}
+              {m.results?.map((r, i) => r.tool === "search_restaurants"
+                ? <RestaurantCards key={i} result={r.data as SearchResult} busy={busy} onAdd={addFromMenu} />
+                : <MenuCard key={i} menu={r.data as Menu} busy={busy}
+                            onAdd={(dish) => addFromMenu(dish, (r.data as Menu).restaurant.name)} />)}
               {m.preview && (
                 <PreviewCard preview={m.preview} state={previewState(m.preview)} busy={busy}
                              onConfirm={() => send("yes")}
@@ -385,7 +402,8 @@ export function ChatPage({ profile, pendingMessage, onPendingSent }: Props) {
               {usual && (
                 <div className="start-group">
                   <h4><History size={15} aria-hidden="true" /> Order again</h4>
-                  <button className="chip usual" onClick={() => send("order my usual")}>
+                  <button className="chip usual with-photo" onClick={() => send("order my usual")}>
+                    <FoodPhoto src={dishPhoto(usual.name)} label={usual.name} className="chip-photo" />
                     Your usual: {usual.name} from {usual.restaurant_name} · ₹{usual.price} (ordered {usual.times_ordered}×)
                   </button>
                 </div>
@@ -397,8 +415,9 @@ export function ChatPage({ profile, pendingMessage, onPendingSent }: Props) {
                     {ideas.suggestions.map((s) => {
                       const dish = s.dishes[0];
                       return (
-                        <button key={s.title} className="chip idea" title={s.reason}
+                        <button key={s.title} className="chip idea with-photo" title={s.reason}
                                 onClick={() => send(`I'd like the ${dish.name} from ${dish.restaurant_name}`)}>
+                          <FoodPhoto src={dishPhoto(dish.name)} label={dish.name} className="chip-photo" />
                           {s.title}: {dish.name} · ₹{dish.price}
                         </button>
                       );

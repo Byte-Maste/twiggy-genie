@@ -210,3 +210,36 @@ def test_cart_changes_only_when_the_user_asks(live, scripted):
     chat(live, token, "add the masala dosa", convo)
     with live.client(token) as c:
         assert [i["dish_id"] for i in c.get("/api/cart").json()["items"]] == ["D0001"]
+
+
+class Searcher(ScriptedLLM):
+    """A model that searches for dosa, then answers in one sentence."""
+
+    async def chat(self, messages, tools, on_text=None):
+        if messages[-1]["role"] == "user" and tools:
+            args = '{"dish_query": "dosa"}'
+            call = SimpleNamespace(id="call_1", function=SimpleNamespace(name="search_restaurants", arguments=args),
+                                   model_dump=lambda: {"id": "call_1", "type": "function",
+                                                       "function": {"name": "search_restaurants", "arguments": args}})
+            return LLMReply(content="", tool_calls=[call], prompt_tokens=10, completion_tokens=5)
+        return LLMReply(content="Here are some dosa places.", tool_calls=[], prompt_tokens=10, completion_tokens=5)
+
+
+# The web app gets the search results as data (for restaurant cards), already filtered for this user.
+def test_search_results_are_streamed_for_cards(live, scripted):
+    scripted.session_factory = lambda token: GenieSession(token, llm=Searcher(delay=0))
+    token = live.user(diet="veg", city="Bengaluru")
+    events = []
+    with httpx.stream("POST", f"{live.base_url}/api/chat", json={"message": "show me dosa places"},
+                      headers={"Authorization": f"Bearer {token}"}, timeout=30) as r:
+        event = None
+        for line in r.iter_lines():
+            if line.startswith("event:"):
+                event = line.split(":", 1)[1].strip()
+            elif line.startswith("data:") and event:
+                events.append((event, json.loads(line.split(":", 1)[1])))
+    results = [data for kind, data in events if kind == "results"]
+    assert len(results) == 1 and results[0]["tool"] == "search_restaurants"
+    restaurants = results[0]["data"]["restaurants"]
+    assert restaurants and all(r["city"] == "Bengaluru" for r in restaurants)
+    assert all(d["veg_type"] == "veg" for r in restaurants for d in r["top_matches"])   # filtered for a veg user

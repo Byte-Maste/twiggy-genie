@@ -2,6 +2,7 @@
 
 import { ShoppingBag } from "lucide-react";
 import type { Cart } from "./api";
+import { FoodPhoto, dishPhoto } from "./photos";
 
 const SPICE = ["not spicy", "mild", "medium", "spicy", "hot", "very hot"];
 
@@ -23,7 +24,8 @@ export function CartPanel({ cart }: { cart: Cart | null }) {
       <ul className="cart-lines">
         {cart.items.map((item) => (
           <li key={item.dish_id}>
-            <div>
+            <FoodPhoto src={dishPhoto(item.name)} label={item.name} className="thumb" />
+            <div className="cart-line-text">
               <div>{item.qty} × {item.name}</div>
               <div className="muted small">
                 {item.veg_type} · {SPICE[item.spice_level] ?? item.spice_level}

@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { Package, RefreshCw, RotateCcw } from "lucide-react";
 import { api, type Order } from "./api";
 import { STEPS, statusLabel } from "./OrdersPanel";
+import { FoodPhoto, dishPhoto } from "./photos";
 
 const ORDERS_TO_SHOW = 50;
 
@@ -80,7 +81,13 @@ export function OrdersPage({ onOrderAgain }: { onOrderAgain: (message: string) =
               </div>
               <ul className="cart-lines">
                 {order.items.map((item) => (
-                  <li key={item.dish_id}><span>{item.qty} × {item.name}</span><span>₹{item.line_total}</span></li>
+                  <li key={item.dish_id}>
+                    <span className="line-with-photo">
+                      <FoodPhoto src={dishPhoto(item.name)} label={item.name} className="thumb" />
+                      {item.qty} × {item.name}
+                    </span>
+                    <span>₹{item.line_total}</span>
+                  </li>
                 ))}
               </ul>
               <div className="preview-total"><span>Total</span><strong>₹{order.total}</strong></div>

@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from "react";
 import { api, type Profile } from "./api";
 import { ProfileFields, type ProfileForm } from "./ProfileFields";
+import { photoCredits } from "./photos";
 
 export function ProfilePage({ profile, onSaved }: { profile: Profile; onSaved: (p: Profile) => void }) {
   const [form, setForm] = useState<ProfileForm>({
@@ -42,6 +43,19 @@ export function ProfilePage({ profile, onSaved }: { profile: Profile; onSaved: (
       <ProfileFields value={form} onChange={setForm} />
       {note && <p className="muted">{note}</p>}
       <button className="primary" disabled={busy}>{busy ? "Saving…" : "Save"}</button>
+
+      {/* The food photos are other people's work under free licences: credit every one. */}
+      <details className="credits">
+        <summary>Image credits</summary>
+        <p className="muted small">Dish photos are illustrative, from Wikimedia Commons under free licences.</p>
+        <ul>
+          {photoCredits().map(([dish, c]) => (
+            <li key={dish} className="small">
+              <strong>{dish}</strong>: {c.author}, {c.license}, <a href={c.source} target="_blank" rel="noreferrer noopener">source</a>
+            </li>
+          ))}
+        </ul>
+      </details>
     </form>
   );
 }

@@ -4,7 +4,7 @@
 import { authHeaders } from "./api";
 
 export interface GenieEvent {
-  type: string; // conversation | tool_call | tool_result | cart | preview | order | done | error
+  type: string; // conversation | token | tool_call | tool_result | results | cart | preview | order | done | error
   data: any; // each event type has its own shape, see ChatPage.handleEvent
 }
 

@@ -195,3 +195,13 @@ def test_cart_changes_only_when_asked(text, writes):
 def test_reply_language(text, current, expected):
     from app.language import reply_language
     assert reply_language(text, current) == expected
+
+
+# Browsing requests are something to act on (search), not vague questions.
+@pytest.mark.parametrize("text", [
+    "list all the restaurants that are open with their menu",
+    "show me the menu of Sweet Corner 85",
+    "what restaurants are nearby?",
+])
+def test_browsing_is_acted_on(text):
+    assert clarification_note(text, cart_empty=True, has_history=False) is None

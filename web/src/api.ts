@@ -91,6 +91,57 @@ export interface Suggestions {
   suggestions: { title: string; reason: string; dishes: SuggestedDish[] }[];
 }
 
+// Search results (search_restaurants): restaurants with their best dishes for this user.
+export interface DishSummary {
+  id: string;
+  name: string;
+  price: number;
+  veg_type: string;
+  spice_level: number;
+  eta_minutes: number;
+}
+
+export interface RestaurantSummary {
+  id: string;
+  name: string;
+  cuisine: string;
+  city: string;
+  rating: number;
+  price_band: number;
+  is_open_now: boolean;
+  opens_at: string | null;
+  distance_km: number;
+  eta_minutes: number | null;
+  matching_dishes_count: number;
+  top_matches: DishSummary[];
+}
+
+export interface SearchResult {
+  restaurants: RestaurantSummary[];
+  note: string;
+}
+
+// A full menu (get_menu / GET /api/restaurants/{id}/menu): every dish says if this user may order it.
+export interface MenuDish {
+  id: string;
+  name: string;
+  price: number;
+  veg_type: string;
+  jain_friendly: boolean;
+  spice_level: number;
+  allergens: string[];
+  rating: number;
+  eta_minutes: number;
+  allowed_for_you: boolean;
+  blocked_reasons: string[];
+}
+
+export interface Menu {
+  restaurant: { id: string; name: string; cuisine: string; city: string; rating: number; is_open_now: boolean;
+                opens_at: string | null; deliverable: boolean };
+  dishes: MenuDish[];
+}
+
 // A saved chat (GET /api/chat) and one read back (GET /api/chat/{id}/messages).
 export interface ConversationSummary {
   id: string;

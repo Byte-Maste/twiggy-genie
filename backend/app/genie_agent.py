@@ -28,6 +28,7 @@ log = logging.getLogger("twiggy.genie")
 MAX_STEPS = 8
 MAX_HISTORY_MESSAGES = 24
 CART_CHANGING_TOOLS = {"add_to_cart", "update_cart_item"}
+RESULT_CARD_TOOLS = {"search_restaurants", "get_menu"}   # their results are shown as cards in the web app
 SUGGESTIONS_REFRESH_SECONDS = 600  # time-of-day and weather ideas are reloaded at most every 10 minutes
 
 # Words small models wrongly put in name/dish fields, and the real cuisines
@@ -377,6 +378,9 @@ class GenieSession:
         # `args` are the arguments really sent (after the clean-up), which can differ from what the model asked.
         await send({"type": "tool_result", "tool": name, "ok": ok, "summary": step.summary,
                     "latency_ms": step.latency_ms, "args": args})
+        if ok and name in RESULT_CARD_TOOLS:
+            # The web app shows these as restaurant and menu cards (already filtered for this user by the server).
+            await send({"type": "results", "tool": name, "data": data})
         if ok and name in CART_CHANGING_TOOLS:
             await send({"type": "cart", "cart": data})
         if ok and name == "preview_order":

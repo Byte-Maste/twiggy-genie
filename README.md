@@ -88,6 +88,18 @@ goes. A failed turn keeps the user's message and then the error, in order.
   the preview. API: `GET /api/orders?limit=` (up to 100).
 - Genie itself knows past orders through `get_order_history` (your usual dish and recent orders).
 
+**Restaurant and menu cards with photos.** When Genie searches, the results appear in the chat as restaurant
+cards: photo, rating, delivery time, distance and the best dishes for you. **View menu** opens the full menu right
+there (`GET /api/restaurants/{id}/menu`, no extra AI call). Each dish shows its photo, veg mark, spice and price, and
+has an **Add** button that asks Genie to add it. Dishes outside your diet, or with your allergens, are greyed out
+with the server's reason. Genie gets these as a `results` stream event and keeps its own text short. Restaurant
+descriptions are untrusted data and aren't shown.
+
+The dataset has no images, but there are only 46 distinct dish names, so each has one **illustrative photo**:
+free-licence pictures from Wikimedia Commons, 480px wide, fetched by `scripts/fetch_dish_photos.py`. Every photo is
+credited in [IMAGE_CREDITS.md](IMAGE_CREDITS.md) and on the Profile page. Reopened chats show text only, because the
+cards aren't stored.
+
 **Google sign-in** (`google_auth.py`): the official Google button gives the browser a signed ID token. The server
 checks the signature against Google's public keys, that it was issued for our client id, that it hasn't expired,
 and that the email is verified. Only a Client ID is needed, no secret. See [docs/DEPLOY.md](docs/DEPLOY.md). A new

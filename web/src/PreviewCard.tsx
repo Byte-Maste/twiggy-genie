@@ -2,6 +2,7 @@
 // The buttons only send chat messages: the server and Genie's order guard decide what actually happens.
 
 import type { Preview } from "./api";
+import { FoodPhoto, dishPhoto } from "./photos";
 
 interface Props {
   preview: Preview;
@@ -22,7 +23,10 @@ export function PreviewCard({ preview, state, busy, onConfirm, onChange }: Props
       <ul>
         {preview.items.map((item) => (
           <li key={item.dish_id}>
-            <span>{item.qty} × {item.name}</span>
+            <span className="line-with-photo">
+              <FoodPhoto src={dishPhoto(item.name)} label={item.name} className="thumb" />
+              {item.qty} × {item.name}
+            </span>
             <span>₹{item.line_total}</span>
           </li>
         ))}
