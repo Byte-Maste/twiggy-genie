@@ -56,6 +56,28 @@ Open http://127.0.0.1:8000. It redirects to the web app at `/app/`. The MCP endp
 | `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` | a cloud OpenAI-compatible LLM (Render can't reach your laptop's Ollama) |
 | `EVAL_TOKEN_ENABLED` | `true` while the judges test |
 | `SIM_SPEED` | e.g. `10` for quick demos |
+| `GOOGLE_CLIENT_ID` | optional, for "Continue with Google" (see below) |
+
+### Google sign-in (optional)
+
+The web app's "Continue with Google" button needs one value, an OAuth **Client ID**. There's no client secret,
+because the app only checks who you are; it never calls Google APIs for you.
+1. [Google Cloud Console](https://console.cloud.google.com/) → create a project, e.g. "Twiggy Genie".
+2. **APIs & Services → OAuth consent screen**: External, app name "Twiggy Genie", your support email. Scopes:
+   only the defaults (`openid`, `email`, `profile`). While it's in *Testing*, add the Google accounts that may sign
+   in as test users, or publish it.
+3. **APIs & Services → Credentials → Create credentials → OAuth client ID → Web application.**
+   **Authorized JavaScript origins:**
+   - `http://localhost:5173` (`pnpm dev`)
+   - `http://localhost:8000` (the built app served by FastAPI)
+   - `https://<your-app>.onrender.com`
+
+   No redirect URI is needed: the button uses a popup.
+4. Copy the Client ID (`…apps.googleusercontent.com`) into `GOOGLE_CLIENT_ID` in `.env` and on Render. No rebuild:
+   the web app reads it from `GET /api/auth/config`.
+
+A new Google user gets one extra step, their food profile (diet, allergens, city). An existing account with the
+same email is linked to Google automatically, because Google has verified that email.
 
 Render sets `PORT` itself, and the image listens on it. `SELF_URL` defaults to `http://127.0.0.1:$PORT`.
 

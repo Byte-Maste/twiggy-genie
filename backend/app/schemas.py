@@ -46,6 +46,15 @@ class LoginIn(BaseModel):
     password: str = Field(max_length=128)
 
 
+class GoogleSignInIn(BaseModel):
+    credential: str = Field(min_length=20, max_length=4096, description="The ID token from Google's button")
+    profile: ProfileIn | None = Field(default=None, description="Needed the first time (a new account)")
+
+
+class AuthConfigOut(BaseModel):
+    google_client_id: str | None
+
+
 class SessionOut(BaseModel):
     token: str
     expires_at: datetime

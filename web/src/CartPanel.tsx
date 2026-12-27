@@ -1,5 +1,6 @@
 // Cart panel: the live cart. It updates as Genie adds or changes dishes (the "cart" stream events).
 
+import { ShoppingBag } from "lucide-react";
 import type { Cart } from "./api";
 
 const SPICE = ["not spicy", "mild", "medium", "spicy", "hot", "very hot"];
@@ -8,14 +9,17 @@ export function CartPanel({ cart }: { cart: Cart | null }) {
   if (!cart || cart.items.length === 0) {
     return (
       <section className="panel">
-        <h3>Cart</h3>
-        <p className="muted small">Empty. Ask Genie for something to eat.</p>
+        <h3><ShoppingBag size={16} aria-hidden="true" /> Cart</h3>
+        <div className="empty">
+          <p>Your cart is empty</p>
+          <p className="muted small">Ask Genie for something to eat. Dishes appear here as they're added.</p>
+        </div>
       </section>
     );
   }
   return (
     <section className="panel">
-      <h3>Cart <span className="muted small">· {cart.restaurant_name}</span></h3>
+      <h3><ShoppingBag size={16} aria-hidden="true" /> Cart <span className="muted small">· {cart.restaurant_name}</span></h3>
       <ul className="cart-lines">
         {cart.items.map((item) => (
           <li key={item.dish_id}>

@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     llm_api_key: str = "ollama"
 
     eval_token_enabled: bool = True
+    google_client_id: str | None = None  # Google sign-in (OAuth client id); unset = the Google button is hidden
     sim_speed: float = Field(default=1.0, gt=0)
     sim_interval_seconds: float = Field(default=2.0, gt=0)
     enforce_hours: bool = True

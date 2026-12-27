@@ -46,17 +46,19 @@ def resolve_profile_fields(p: ProfileIn) -> dict:
 
 
 # Create the user and their profile (inside the caller's transaction).
-async def create_user(conn: asyncpg.Connection, email: str, password: str, profile: ProfileIn) -> UUID:
+# A password, a Google account (google_sub), or both. Google-only users have no password.
+async def create_user(conn: asyncpg.Connection, email: str, password: str | None, profile: ProfileIn,
+                      google_sub: str | None = None) -> UUID:
     fields = resolve_profile_fields(profile)
     try:
         user_id = await conn.fetchval(
-            "INSERT INTO users (email, password_hash) VALUES ($1, $2) RETURNING id",
-            email.lower(), hash_password(password),
+            "INSERT INTO users (email, password_hash, google_sub) VALUES ($1, $2, $3) RETURNING id",
+            email.lower(), hash_password(password) if password else None, google_sub,
         )
     except asyncpg.UniqueViolationError:
         log.info("signup refused: %s already has an account", mask_email(email))
         raise AppError("EMAIL_TAKEN", "An account with this email already exists", 409) from None
-    log.info("user=%s created: diet=%s allergens=%s city=%s budget=₹%d", short_id(user_id), fields["diet"],
+    log.info("user=%s created (%s): diet=%s allergens=%s city=%s budget=₹%d", short_id(user_id), "google" if google_sub else "password", fields["diet"],
              fields["allergens"] or "none", fields["city"], fields["default_budget"])
 
     await conn.execute(
@@ -90,7 +92,8 @@ async def signup(email: str, password: str, profile: ProfileIn) -> SessionOut:
 async def login(email: str, password: str) -> SessionOut:
     async with database.transaction() as conn:
         row = await conn.fetchrow("SELECT id, password_hash FROM users WHERE email = $1", email.lower())
-        if row is None or not verify_password(row["password_hash"], password):
+        # Google-only accounts have no password: same answer as a wrong one.
+        if row is None or row["password_hash"] is None or not verify_password(row["password_hash"], password):
             log.warning("login FAILED for %s", mask_email(email))
             raise AppError("INVALID_CREDENTIALS", "Email or password is incorrect", 401)
         log.info("user=%s logged in", short_id(row["id"]))

@@ -2,6 +2,7 @@
 // Genie decides nothing about safety here: the server and the order guard enforce every rule.
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { CloudSun, History, Mic, SendHorizontal, Sparkles, Square, Volume2, VolumeX } from "lucide-react";
 import { api, type Cart, type Order, type OrderHistory, type OrderStatus, type Preview, type Profile, type Suggestions,
          type UsualDish } from "./api";
 import { CartPanel } from "./CartPanel";
@@ -43,6 +44,7 @@ interface ChatMessage {
 
 const EXAMPLES = [
   "Something spicy under ₹300 that arrives in 30 minutes",
+  "Kuch meetha chahiye 200 ke andar",
   "Get me a light Jain lunch",
   "Chicken biryani for two",
   "Where is my order?",
@@ -271,27 +273,37 @@ export function ChatPage({ profile }: { profile: Profile }) {
             </div>
           ))}
           {messages.length === 1 && (
-            <div className="examples">
+            <div className="start">
               {usual && (
-                <button className="chip usual" onClick={() => send("order my usual")}>
-                  Your usual: {usual.name} from {usual.restaurant_name} · ₹{usual.price} (ordered {usual.times_ordered}×)
-                </button>
-              )}
-              {ideas && ideas.suggestions.length > 0 && (
-                <div className="ideas">
-                  <div className="muted small">{momentText(ideas)}</div>
-                  {ideas.suggestions.map((s) => {
-                    const dish = s.dishes[0];
-                    return (
-                      <button key={s.title} className="chip idea" title={s.reason}
-                              onClick={() => send(`I'd like the ${dish.name} from ${dish.restaurant_name}`)}>
-                        {s.title}: {dish.name} · ₹{dish.price}
-                      </button>
-                    );
-                  })}
+                <div className="start-group">
+                  <h4><History size={15} aria-hidden="true" /> Order again</h4>
+                  <button className="chip usual" onClick={() => send("order my usual")}>
+                    Your usual: {usual.name} from {usual.restaurant_name} · ₹{usual.price} (ordered {usual.times_ordered}×)
+                  </button>
                 </div>
               )}
-              {EXAMPLES.map((e) => <button key={e} className="chip" onClick={() => send(e)}>{e}</button>)}
+              {ideas && ideas.suggestions.length > 0 && (
+                <div className="start-group">
+                  <h4><CloudSun size={15} aria-hidden="true" /> {momentText(ideas)}</h4>
+                  <div className="chips">
+                    {ideas.suggestions.map((s) => {
+                      const dish = s.dishes[0];
+                      return (
+                        <button key={s.title} className="chip idea" title={s.reason}
+                                onClick={() => send(`I'd like the ${dish.name} from ${dish.restaurant_name}`)}>
+                          {s.title}: {dish.name} · ₹{dish.price}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+              <div className="start-group">
+                <h4><Sparkles size={15} aria-hidden="true" /> Try asking</h4>
+                <div className="chips">
+                  {EXAMPLES.map((e) => <button key={e} className="chip" onClick={() => send(e)}>{e}</button>)}
+                </div>
+              </div>
             </div>
           )}
           <div ref={bottomRef} />
@@ -302,7 +314,7 @@ export function ChatPage({ profile }: { profile: Profile }) {
             <button type="button" className={listening ? "icon-button listening" : "icon-button"} onClick={toggleListening}
                     disabled={busy} aria-pressed={listening} aria-label={listening ? "Stop listening" : "Speak your order"}
                     title={listening ? "Listening… tap to stop" : "Speak your order"}>
-              {listening ? "■" : "🎤"}
+              {listening ? <Square size={16} aria-hidden="true" /> : <Mic size={18} aria-hidden="true" />}
             </button>
           )}
           <input ref={inputRef} value={input} onChange={(e) => setInput(e.target.value)} maxLength={2000}
@@ -311,10 +323,12 @@ export function ChatPage({ profile }: { profile: Profile }) {
             <button type="button" className={speakReplies ? "icon-button on" : "icon-button"} onClick={toggleSpeaking}
                     aria-pressed={speakReplies} aria-label="Speak replies"
                     title={speakReplies ? "Replies are read aloud (tap to turn off)" : "Read replies aloud"}>
-              {speakReplies ? "🔊" : "🔇"}
+              {speakReplies ? <Volume2 size={18} aria-hidden="true" /> : <VolumeX size={18} aria-hidden="true" />}
             </button>
           )}
-          <button className="primary" disabled={busy || !input.trim()}>Send</button>
+          <button className="primary send" disabled={busy || !input.trim()} aria-label="Send">
+            <SendHorizontal size={18} aria-hidden="true" /> <span>Send</span>
+          </button>
         </form>
       </section>
 

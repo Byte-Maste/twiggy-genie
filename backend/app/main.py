@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from fastmcp.utilities.lifespan import combine_lifespans
 
 from app import (api_tokens, auth, cart, catalog, chat, config, database, eval_token, orders, profile,
-                 suggestions)
+                 google_auth, suggestions)
 from app.agent_worker import AgentPool
 from app.errors import AppError
 from app.logging_config import setup_logging, short_id
@@ -24,7 +24,7 @@ from app.order_simulator import OrderSimulator
 
 api_log = logging.getLogger("twiggy.api")
 
-ROUTERS = [auth.router, profile.router, api_tokens.router, eval_token.router,
+ROUTERS = [auth.router, google_auth.router, profile.router, api_tokens.router, eval_token.router,
            catalog.router, cart.router, orders.router, suggestions.router, chat.router]
 
 

@@ -1,6 +1,7 @@
 // Orders panel: your recent orders, with live status pushed from the server (SSE on /api/orders/{id}/events).
 
 import { useEffect, useRef, useState } from "react";
+import { Package } from "lucide-react";
 import { api, getToken, type Order, type OrderStatus } from "./api";
 
 const STEPS: OrderStatus[] = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"];
@@ -60,8 +61,13 @@ export function OrdersPanel({ version, onStatus }: Props) {
 
   return (
     <section className="panel">
-      <h3>Your orders</h3>
-      {orders.length === 0 && <p className="muted small">No orders yet.</p>}
+      <h3><Package size={16} aria-hidden="true" /> Your orders</h3>
+      {orders.length === 0 && (
+        <div className="empty">
+          <p>No orders yet</p>
+          <p className="muted small">Placed orders show up here with live status.</p>
+        </div>
+      )}
       {orders.map((order) => {
         const step = STEPS.indexOf(order.status);
         return (

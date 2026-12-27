@@ -105,7 +105,8 @@ def live():
             sim_speed=1.0, sim_interval_seconds=0.2, preview_ttl_seconds=300,
             self_url=f"http://127.0.0.1:{port}", agent_workers=2, agent_queue_max=6,
             agent_idle_seconds=8,  # reaper ticks every 2s in tests
-            weather_enabled=False,  # no calls to the weather service from tests
+            weather_enabled=False,
+            google_client_id="test-client.apps.googleusercontent.com",  # no calls to the weather service from tests
         )
         app = create_app(settings)
         server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))

@@ -67,6 +67,23 @@ python -m pytest                                    # disposable database per ru
 cd ../web && pnpm install && pnpm dev               # http://localhost:5173/app/
 ```
 
+## Web app
+
+Sign in with Google or with email and a password. New accounts set their food profile (diet, allergens, city,
+budget) in a second step, and Genie follows it on every order. A short welcome guide shows once after the first
+sign-in; the **?** in the top bar opens it again. The chat's start screen shows:
+- your usual dish;
+- ideas for the time of day and the weather;
+- example requests.
+
+The cart and your orders update live on the right.
+
+**Google sign-in** (`google_auth.py`): the official Google button gives the browser a signed ID token. The server
+checks the signature against Google's public keys, that it was issued for our client id, that it hasn't expired,
+and that the email is verified. Only a Client ID is needed, no secret. See [docs/DEPLOY.md](docs/DEPLOY.md). A new
+Google user is asked for their food profile first (`PROFILE_REQUIRED`). An existing account with the same email is
+linked. Tests sign tokens with their own RSA key, so every check runs for real.
+
 ## Test token (for automated tests)
 
 `POST /api/eval/token` creates a fresh user with the given profile and returns a token, usable as the MCP bearer token:
@@ -135,6 +152,25 @@ or by the model drifting. A database row with an owner, an expiry, a single use 
 can't be. `place_order` checks all four in one locked transaction, so even two simultaneous calls produce exactly
 one order. Genie adds its own guard on top: it only lets `place_order` through after the user said "yes" to a
 preview shown in an earlier message.
+
+## Genie stays on topic and never fills the cart by surprise
+
+Three small checks in code (`ask_or_act.py`, `language.py`), so they don't depend on the model obeying a prompt:
+- **Off-topic** (maths like "400 + 350", "who is the prime minister?", "write me a poem"): Genie gets no tools for
+  that turn. It says it can only help with food and asks what you'd like, even in the middle of a chat. A bare
+  number no longer counts as a price: only "₹300", "under 300", "30 minutes" do.
+- **Cart changes only when you ask.** Genie can call `add_to_cart` or `update_cart_item` only if your message asks for
+  it: a dish ("chicken biryani for two"), an order word ("add", "order", "chahiye"), a pick ("the second one"), an
+  edit ("make it two") or a yes. A filter ("rating above 4", "budget 2000", "show cheaper ones") only searches.
+  Otherwise the call is blocked and Genie is told to show options and ask.
+- **Reply language** is decided in code: Hinglish words switch to Hinglish, English words switch back. A message
+  with neither ("400 + 350", "chicken fry") keeps the current language. The default is English.
+
+These came from a real conversation where "rate should be above 1000" put 3 Idli Sambar in the cart.
+`evals/offtopic_intents.json` checks the off-topic part. Status: unit and end-to-end tests cover all three, and the
+original conversation was replayed on Gemini with the right result (no surprise cart, polite off-topic replies,
+English throughout). A full Gemini eval rerun with these guards is still to do (the last attempt was stopped
+when the laptop ran low on memory).
 
 ## Preference memory ("your usual")
 
@@ -215,7 +251,7 @@ dataset can't fulfil (now checked against the data). Every number is in [Evals](
 
 ## Tests
 
-`cd backend && python -m pytest` runs **115 tests** over real HTTP and a disposable PostgreSQL database. Nothing
+`cd backend && python -m pytest` runs **192 tests** over real HTTP and a disposable PostgreSQL database. Nothing
 under test is mocked. They cover:
 - every way a confirmation id can be wrong (made up, expired, reused, someone else's, cart or address changed);
 - 5 simultaneous `place_order` calls producing exactly one order;

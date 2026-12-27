@@ -103,11 +103,13 @@ export interface ApiToken {
 export class ApiError extends Error {
   code: string;
   status: number;
+  details: Record<string, unknown> | null;   // extra facts, e.g. the name and email for PROFILE_REQUIRED
 
-  constructor(code: string, message: string, status: number) {
+  constructor(code: string, message: string, status: number, details: Record<string, unknown> | null = null) {
     super(message);
     this.code = code;
     this.status = status;
+    this.details = details;
   }
 }
 
@@ -149,7 +151,7 @@ export async function api<T>(path: string, options: { method?: string; body?: un
 
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new ApiError(data.code ?? "ERROR", data.message ?? response.statusText, response.status);
+    throw new ApiError(data.code ?? "ERROR", data.message ?? response.statusText, response.status, data.details ?? null);
   }
   return data as T;
 }
