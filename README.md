@@ -122,6 +122,7 @@ npx @modelcontextprotocol/inspector --cli https://twiggy-genie-d1kl.onrender.com
 | `track_order` | Status, remaining ETA, history. |
 | `cancel_order` | Only before preparation starts. |
 | `get_profile` | The user's diet, allergens, city and budget (read only). |
+| `get_order_history` | The user's **usual** dishes (most ordered, each re-checked against today's diet, allergens and opening) and recent orders. Powers "the usual" / "same as last time". |
 
 Every input and output has a JSON schema. Errors carry stable codes (`POLICY_VIOLATION`, `INVALID_CONFIRMATION`,
 `CONFIRMATION_EXPIRED`, `CONFIRMATION_USED`, `CART_CHANGED_REPREVIEW`, `HIGH_VALUE_CONFIRMATION_REQUIRED`, ...).
@@ -133,6 +134,16 @@ or by the model drifting. A database row with an owner, an expiry, a single use 
 can't be. `place_order` checks all four in one locked transaction, so even two simultaneous calls produce exactly
 one order. Genie adds its own guard on top: it only lets `place_order` through after the user said "yes" to a
 preview shown in an earlier message.
+
+## Preference memory ("your usual")
+
+Genie remembers what each user orders. `get_order_history` (MCP) and `GET /api/orders/history` return the user's
+most-ordered dishes, ignoring cancelled orders. Each is **re-checked against today's rules**, so a dish that now
+breaks their diet, contains a new allergen, or comes from a closed restaurant is marked blocked and never offered.
+- "order my usual" / "same as last time" → Genie adds that dish and shows the preview (the "yes" rule still applies).
+- A vague request gets the usual as its one question: *"…or would you like your usual Mysore Masala Dosa from
+  Chaat Hub 1?"*
+- The web app shows a one-tap **Your usual** button on the chat's start screen.
 
 ## Walkthrough: the three questions
 
@@ -168,7 +179,7 @@ dataset can't fulfil (now checked against the data). Every number is in [Evals](
 
 ## Tests
 
-`cd backend && python -m pytest` runs **108 tests** over real HTTP and a disposable PostgreSQL database. Nothing
+`cd backend && python -m pytest` runs **115 tests** over real HTTP and a disposable PostgreSQL database. Nothing
 under test is mocked. They cover:
 - every way a confirmation id can be wrong (made up, expired, reused, someone else's, cart or address changed);
 - 5 simultaneous `place_order` calls producing exactly one order;

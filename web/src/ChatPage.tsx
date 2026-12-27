@@ -2,7 +2,7 @@
 // Genie decides nothing about safety here: the server and the order guard enforce every rule.
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { api, type Cart, type Order, type OrderStatus, type Preview, type Profile } from "./api";
+import { api, type Cart, type Order, type OrderHistory, type OrderStatus, type Preview, type Profile, type UsualDish } from "./api";
 import { CartPanel } from "./CartPanel";
 import { sendChat, type GenieEvent } from "./chatStream";
 import { OrdersPanel, statusLabel } from "./OrdersPanel";
@@ -57,9 +57,17 @@ export function ChatPage({ profile }: { profile: Profile }) {
   const [cart, setCart] = useState<Cart | null>(null);
   const [placedIds, setPlacedIds] = useState<string[]>([]);    // confirmation ids that became orders
   const [ordersVersion, setOrdersVersion] = useState(0);
+  const [usual, setUsual] = useState<UsualDish | null>(null);   // the user's usual dish, if still allowed
   const latestPreviewRef = useRef<string | undefined>(undefined);  // the newest confirmation id seen
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  // Preference memory: the user's usual dish (only one the server says they can still have today).
+  useEffect(() => {
+    api<OrderHistory>("/orders/history")
+      .then((h) => setUsual(h.usual.find((u) => u.allowed_for_you) ?? null))
+      .catch(() => {});
+  }, [ordersVersion]);
 
   // Show the current cart when the page opens.
   useEffect(() => {
@@ -192,6 +200,11 @@ export function ChatPage({ profile }: { profile: Profile }) {
           ))}
           {messages.length === 1 && (
             <div className="examples">
+              {usual && (
+                <button className="chip usual" onClick={() => send("order my usual")}>
+                  Your usual: {usual.name} from {usual.restaurant_name} · ₹{usual.price} (ordered {usual.times_ordered}×)
+                </button>
+              )}
               {EXAMPLES.map((e) => <button key={e} className="chip" onClick={() => send(e)}>{e}</button>)}
             </div>
           )}

@@ -19,7 +19,7 @@ from app import cart, catalog, orders, profile
 from app.auth import authenticate
 from app.errors import AppError
 from app.logging_config import clip, short_id
-from app.schemas import Cart, Menu, OrderOut, Preview, ProfileOut, SearchResult, Tracking
+from app.schemas import Cart, Menu, OrderHistory, OrderOut, Preview, ProfileOut, SearchResult, Tracking
 
 T = TypeVar("T")
 log = logging.getLogger("twiggy.mcp")
@@ -216,5 +216,13 @@ def build_mcp() -> FastMCP:
     async def get_profile() -> ProfileOut:
         """The user's diet, allergens, city, default budget and delivery address (read only)."""
         return await run("get_profile", profile.get_profile(current_user_id()))
+
+    # Tool: the user's usual dishes and recent orders ("same as last time").
+    @mcp.tool(annotations=READ_ONLY)
+    async def get_order_history() -> OrderHistory:
+        """The user's usual dishes (most ordered first, each re-checked against their diet, allergens and whether
+        the restaurant is open today) and their recent orders. Use it for 'the usual', 'same as last time' or to
+        suggest something they liked. Only offer dishes with allowed_for_you = true."""
+        return await run("get_order_history", orders.order_history(current_user_id()))
 
     return mcp

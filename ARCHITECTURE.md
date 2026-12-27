@@ -9,7 +9,7 @@ Three parts, one server process:
 
 1. **Commerce API** (FastAPI + PostgreSQL): restaurants, menus, carts, orders, and a simulator that moves orders
    through their lifecycle.
-2. **MCP server** (FastMCP, Streamable HTTP at `/mcp`): the same catalogue, cart and orders as 10 typed tools, with
+2. **MCP server** (FastMCP, Streamable HTTP at `/mcp`): the same catalogue, cart and orders as 11 typed tools, with
    a bearer token per user. Any MCP client can order with them.
 3. **Genie** (our agent): a chat assistant that uses **the same MCP tools, over HTTP**, like any outside client.
 
@@ -159,6 +159,7 @@ flowchart LR
 | Order simulator (`order_simulator.py`) | Each tick claims due orders with `FOR UPDATE SKIP LOCKED` (two processes never move the same order), ticks never overlap, shutdown waits for the current tick. Each status change is saved with the time it was *due*, so a server that slept catches up correctly. |
 | Agent workers (`agent_worker.py`) | As above, plus an idle reaper that closes quiet chats. |
 | Keep-alive (`keep_alive.py`) | On free hosting plans that sleep when idle, the app calls its own public `/api/health` every 10 minutes. |
+| Preference memory (`orders.usual_dishes`) | Not a background job: the usual dishes are computed from past orders when asked, and re-checked against today's rules every time. Genie loads them on a chat's first turn and after each new order. |
 | LLM retries (`llm_client.py`) | Rate-limited or overloaded calls wait for as long as the provider asks, then retry (up to 5 tries). |
 
 **Time:** every time-based safety check (confirmation expiry, the simulator clock) uses the **database clock**
@@ -212,7 +213,7 @@ Tokens, passwords, API keys and database addresses are never logged; a test chec
 
 ## 10. Testing and evals
 
-- **108 tests** over real HTTP and a throwaway PostgreSQL database per run; nothing under test is mocked (only
+- **115 tests** over real HTTP and a throwaway PostgreSQL database per run; nothing under test is mocked (only
   the LLM is scripted in the agent tests). They cover the safety rules, every way a confirmation id can be wrong,
   concurrent `place_order`, cross-user isolation, the MCP tools, the Genie guards, streaming, the worker pool,
   logging, and the background workers.

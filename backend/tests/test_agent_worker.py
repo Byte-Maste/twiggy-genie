@@ -216,3 +216,14 @@ def test_per_user_conversation_cap(live, scripted):
     r = chat(live, token, "back to the first one", ids[0])
     assert r.status_code == 200       # ...but it can still be resumed
     assert ids[1] not in scripted.conversations
+
+
+def test_genie_knows_the_users_usual(live, scripted):
+    token = live.user(diet="veg")
+    with live.client(token) as c:
+        c.post("/api/cart/items", json={"dish_id": "D0001"})
+        cnf = c.post("/api/orders/preview").json()["confirmation_id"]
+        assert c.post("/api/orders", json={"confirmation_id": cnf}).status_code == 201
+    convo_id = chat(live, token, "what's in my cart?").json()["conversation_id"]
+    usual = scripted.conversations[convo_id].session.usual
+    assert [u["dish_id"] for u in usual] == ["D0001"] and usual[0]["allowed_for_you"] is True

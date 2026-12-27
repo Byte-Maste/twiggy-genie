@@ -231,3 +231,31 @@ class Tracking(BaseModel):
     restaurant_name: str
     eta_remaining_minutes: int
     history: list[OrderEvent]
+
+
+# ---------- preference memory ("your usual") ----------
+
+class UsualDish(BaseModel):
+    dish_id: str
+    name: str
+    restaurant_id: str
+    restaurant_name: str
+    times_ordered: int
+    last_ordered_at: datetime
+    price: int = Field(description="Today's price")
+    allowed_for_you: bool = Field(description="Still allowed today (diet, allergens, open, in range)")
+    blocked_reasons: list[str]
+
+
+class RecentOrder(BaseModel):
+    order_id: str
+    restaurant_name: str
+    total: int
+    status: OrderStatus
+    created_at: datetime
+
+
+class OrderHistory(BaseModel):
+    usual: list[UsualDish] = Field(description="The user's most ordered dishes, most ordered first")
+    recent_orders: list[RecentOrder]
+    note: str

@@ -17,12 +17,15 @@ from sse_starlette.sse import EventSourceResponse
 from app import database, order_events
 from app.auth import CurrentUser, authenticate, bearer_token, current_user
 from app.cart import CartState, Evaluation, cart_hash, cart_lines, evaluate, load_state, raise_for_violations
+from app.catalog import dish_violations, load_dish, load_restaurant, status_for
 from app.config import settings
 from app.errors import AppError, not_found, unauthorized
 from app.logging_config import short_id
 from app.profile import get_profile
 from app.safety_rules import HIGH_VALUE_THRESHOLD
-from app.schemas import CartLine, OrderEvent, OrderOut, PlaceOrderIn, Preview, ProfileOut, Tracking
+from app.schemas import (
+    CartLine, OrderEvent, OrderHistory, OrderOut, PlaceOrderIn, Preview, ProfileOut, RecentOrder, Tracking, UsualDish,
+)
 from app.security import new_confirmation_id
 
 ACTIVE = ("PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY")
@@ -218,6 +221,42 @@ async def get_order(user_id: UUID, order_id: str) -> OrderOut:
     return to_order(await owned_order(database.pool(), user_id, order_id))
 
 
+# The user's usual dishes: the ones they ordered most (cancelled orders don't count), most ordered first.
+# Each is re-checked against today's rules, so a dish they can no longer have is marked, never offered.
+async def usual_dishes(user_id: UUID, limit: int = 3) -> list[UsualDish]:
+    rows = await database.pool().fetch(
+        """SELECT item->>'dish_id' AS dish_id, count(*) AS times, max(o.created_at) AS last_at
+           FROM orders o, jsonb_array_elements(o.items) AS item
+           WHERE o.user_id = $1 AND o.status <> 'CANCELLED'
+           GROUP BY 1 ORDER BY times DESC, last_at DESC LIMIT $2""",
+        user_id, limit,
+    )
+    if not rows:
+        return []
+    profile = await get_profile(user_id)
+    usual = []
+    for row in rows:
+        dish = await load_dish(row["dish_id"])
+        restaurant = await load_restaurant(dish.restaurant_id)
+        reasons = [v.message for v in dish_violations(profile, dish, status_for(restaurant, profile))]
+        usual.append(UsualDish(
+            dish_id=dish.id, name=dish.name, restaurant_id=restaurant.id, restaurant_name=restaurant.name,
+            times_ordered=row["times"], last_ordered_at=row["last_at"], price=dish.price,
+            allowed_for_you=not reasons, blocked_reasons=reasons,
+        ))
+    return usual
+
+
+# The usual dishes plus the last few orders: what "same as last time" can mean.
+async def order_history(user_id: UUID) -> OrderHistory:
+    usual = await usual_dishes(user_id)
+    recent = [RecentOrder(order_id=o.order_id, restaurant_name=o.restaurant_name, total=o.total, status=o.status,
+                          created_at=o.created_at) for o in await list_orders(user_id, limit=5)]
+    note = ("Offer the first usual dish that is allowed_for_you when the user asks for 'the usual' or "
+            "'same as last time'. Never offer a blocked one." if usual else "No past orders yet.")
+    return OrderHistory(usual=usual, recent_orders=recent, note=note)
+
+
 # This user's latest orders, newest first.
 async def list_orders(user_id: UUID, limit: int = 20) -> list[OrderOut]:
     rows = await database.pool().fetch(
@@ -286,6 +325,12 @@ async def place_route(body: PlaceOrderIn, user: CurrentUser = Depends(current_us
 @router.get("", response_model=list[OrderOut])
 async def list_route(user: CurrentUser = Depends(current_user)) -> list[OrderOut]:
     return await list_orders(user.id)
+
+
+# GET /api/orders/history: the user's usual dishes and recent orders (must come before /{order_id}).
+@router.get("/history", response_model=OrderHistory)
+async def history_route(user: CurrentUser = Depends(current_user)) -> OrderHistory:
+    return await order_history(user.id)
 
 
 # GET /api/orders/{order_id}

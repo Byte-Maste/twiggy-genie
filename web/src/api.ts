@@ -61,6 +61,20 @@ export interface Order {
   created_at: string;
 }
 
+// A dish the user orders often ("your usual"), re-checked by the server against today's rules.
+export interface UsualDish {
+  dish_id: string;
+  name: string;
+  restaurant_name: string;
+  times_ordered: number;
+  price: number;
+  allowed_for_you: boolean;
+}
+
+export interface OrderHistory {
+  usual: UsualDish[];
+}
+
 export interface ApiToken {
   id: string;
   label: string;

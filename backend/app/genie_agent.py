@@ -165,6 +165,8 @@ class GenieSession:
         self.tool_params: dict[str, set[str]] = {}
         self.profile: dict = {}
         self.last_preview: dict | None = None
+        self.usual: list[dict] = []          # the user's usual dishes (preference memory)
+        self.refresh_usual = True            # load them on the first turn and after each new order
         self.who = "user=- convo=-"  # set by the agent worker, so log lines say whose chat this is
         self.cart: dict = {}
 
@@ -246,6 +248,16 @@ class GenieSession:
             self.cart = data
         if name == "place_order":
             self.gate.on_cart_change()
+            self.refresh_usual = True  # this order may change what "the usual" is
+
+    # Preference memory: fetch the user's usual dishes (first turn, and after every new order).
+    async def load_usual(self) -> None:
+        if not self.refresh_usual:
+            return
+        ok, history = await self.mcp.call("get_order_history", {})
+        if ok and isinstance(history, dict):
+            self.usual = history.get("usual", [])
+            self.refresh_usual = False
 
     # A reply must be words. Small or busy models sometimes return a fragment like "]}" or nothing useful.
     def ensure_readable_reply(self, reply: str) -> str:
@@ -282,6 +294,7 @@ class GenieSession:
         self.turn_no += 1
         self.gate.on_user_message(user_text, self.turn_no)
         ok, cart = await self.mcp.call("view_cart", {})
+        await self.load_usual()
         self.cart = cart if ok and isinstance(cart, dict) else {}
         note = clarification_note(user_text, cart_empty=not self.cart.get("items"), has_history=bool(self.history))
         self.history.append({"role": "user", "content": user_text})
@@ -289,7 +302,7 @@ class GenieSession:
 
         # Chained tool calling: ask the model, run its tools, repeat until it answers in words.
         for _step in range(MAX_STEPS):
-            messages = [{"role": "system", "content": system_prompt(self.profile, self.cart, note)},
+            messages = [{"role": "system", "content": system_prompt(self.profile, self.cart, note, self.usual)},
                         *self.recent_history()]
             # Stream the reply text to the UI as it is written.
             reply = await self.llm.chat(messages, [] if note else self.tools,
