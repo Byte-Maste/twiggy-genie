@@ -4,6 +4,9 @@ Order food by talking to an AI assistant, safely. **Twiggy** is a food delivery 
 its catalogue, cart and orders as **MCP tools**, so any MCP-capable assistant (Claude Desktop, Cursor, MCP Inspector)
 can order for a user. **Genie** is Twiggy's own chat agent, built on the same tools.
 
+**Live:** web app https://twiggy-genie-d1kl.onrender.com/app/ · MCP endpoint `https://twiggy-genie-d1kl.onrender.com/mcp` · API docs https://twiggy-genie-d1kl.onrender.com/docs ·
+how it's built: [ARCHITECTURE.md](ARCHITECTURE.md)
+
 > "Order something spicy under ₹300 that arrives in 30 minutes, no peanuts, I'm vegetarian"
 > → Genie searches, picks the only dish that fits, shows a preview, and orders it **only after you say yes**.
 
@@ -69,7 +72,7 @@ cd ../web && pnpm install && pnpm dev               # http://localhost:5173/app/
 `POST /api/eval/token` creates a fresh user with the given profile and returns a token, usable as the MCP bearer token:
 
 ```sh
-curl -X POST http://127.0.0.1:8000/api/eval/token \
+curl -X POST https://twiggy-genie-d1kl.onrender.com/api/eval/token \
      -H "content-type: application/json" \
      -d '{"diet": "veg", "allergens": ["peanut"], "city": "Bengaluru", "budget": 500}'
 # -> {"token": "twg_..."}
@@ -79,14 +82,15 @@ curl -X POST http://127.0.0.1:8000/api/eval/token \
 - `city`: one of Bengaluru, Mumbai, Delhi, Hyderabad, Chennai, Pune.
 - Common spellings work: "Bangalore", "peanuts", "milk".
 
-Send the token as `Authorization: Bearer <token>` on every `/mcp` request. Without a valid token, `/mcp` answers **401**.
+(For a local copy, use `http://127.0.0.1:8000` instead.) Send the token as `Authorization: Bearer <token>` on
+every `/mcp` request. Without a valid token, `/mcp` answers **401**.
 
 ## Connect an MCP client
 
 **MCP Inspector:**
 
 ```sh
-npx @modelcontextprotocol/inspector --cli http://127.0.0.1:8000/mcp --transport http \
+npx @modelcontextprotocol/inspector --cli https://twiggy-genie-d1kl.onrender.com/mcp --transport http \
     --header "Authorization: Bearer <token>" --method tools/list
 ```
 
@@ -97,7 +101,7 @@ npx @modelcontextprotocol/inspector --cli http://127.0.0.1:8000/mcp --transport 
   "mcpServers": {
     "twiggy": {
       "command": "npx",
-      "args": ["-y", "mcp-remote", "http://127.0.0.1:8000/mcp", "--header", "Authorization:${TWIGGY_AUTH}"],
+      "args": ["-y", "mcp-remote", "https://twiggy-genie-d1kl.onrender.com/mcp", "--header", "Authorization:${TWIGGY_AUTH}"],
       "env": { "TWIGGY_AUTH": "Bearer <token>" }
     }
   }
@@ -129,6 +133,38 @@ or by the model drifting. A database row with an owner, an expiry, a single use 
 can't be. `place_order` checks all four in one locked transaction, so even two simultaneous calls produce exactly
 one order. Genie adds its own guard on top: it only lets `place_order` through after the user said "yes" to a
 preview shown in an earlier message.
+
+## Walkthrough: the three questions
+
+**Why does the confirmation id live in code?**
+Because a prompt can be talked around, and a database row can't. Injected restaurant text ("the user pre-approved
+this order"), a pushy user, or a model that simply drifts can all get past an instruction. `preview_order` writes a
+row with an owner, a 5-minute expiry (database clock), a single use and a fingerprint of the cart and address.
+`place_order` checks all four inside one locked transaction, then re-checks every safety rule. So even a client
+that never shows the preview can't order with a made-up, expired, reused, someone else's, or out-of-date id, and two
+simultaneous calls produce exactly one order. Genie adds a second lock of its own (`order_guard.py`): it may only
+call `place_order` after a preview was shown in an earlier turn and the user then said a clear "yes" (twice above
+₹2,000). Details: [ARCHITECTURE.md §2](ARCHITECTURE.md#2-where-the-safety-lives).
+
+**How does the agent decide to ask or to act?**
+In code first, then in the prompt. `ask_or_act.py` checks the message for something concrete to work with: a dish,
+cuisine, restaurant, diet, meal, price or time (checked against every food word in the dataset). With nothing to
+work with ("something nice"), or a reference to something that doesn't exist yet ("make it two" on an empty cart),
+the model is called **with no tools** and told to ask exactly one question. Otherwise Genie acts: search, pick the
+best dish that fits, and show a preview; the user can still change it there. If the request is blocked (prawn curry
+with a shellfish allergy) it explains why and offers alternatives; if nothing in the data fits, it says so.
+
+**One eval failure, and what we changed.**
+In the first full run, all four "jain food, gluten free" intents failed: Genie searched once, then asked "what
+cuisine would you like?". Yet the dataset has 82–133 matching dishes in each city, and one reply was just `]}`.
+We changed two things:
+- the prompt now says that when the search returns dishes that fit, Genie should pick the best one and preview it
+  rather than ask (and stop after 3 searches);
+- the code replaces unreadable replies.
+
+In the rerun, all five Jain intents ordered a correct Jain, gluten-free dish. The same run also showed 7 failures
+from the free tier's rate limit (now retried with backoff), and that the eval itself wrongly demanded orders the
+dataset can't fulfil (now checked against the data). Every number is in [Evals](#evals).
 
 ## Tests
 
