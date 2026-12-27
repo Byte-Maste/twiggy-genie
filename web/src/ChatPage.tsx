@@ -10,7 +10,7 @@ import { sendChat, type GenieEvent } from "./chatStream";
 import { OrdersPanel, statusLabel } from "./OrdersPanel";
 import { PreviewCard } from "./PreviewCard";
 import { ToolTrace, type TraceItem } from "./ToolTrace";
-import { canListen, canSpeak, listenOnce, speak, stopSpeaking } from "./voice";
+import { canListen, canSpeak, listenErrorMessage, listenOnce, primeSpeech, speak, stopSpeaking } from "./voice";
 
 const SPEAK_KEY = "twiggy_speak_replies";
 
@@ -216,22 +216,33 @@ export function ChatPage({ profile }: { profile: Profile }) {
       stopListeningRef.current?.();
       return;
     }
+    // Firefox has no speech recognition: say so instead of doing nothing.
+    if (!canListen()) {
+      showVoiceProblem("unsupported");
+      return;
+    }
     stopSpeaking();
-    const { result, stop } = listenOnce();
+    const { result, stop } = listenOnce((partial) => setInput(partial));  // show the words while speaking
     stopListeningRef.current = stop;
     setListening(true);
     try {
       const heard = await result;
       if (heard) send(heard);
     } catch (e) {
-      const reason = e instanceof Error ? e.message : "unknown";
-      setMessages((current) => [...current, message("status",
-        reason === "not-allowed" ? "Microphone access was blocked. Allow it in the browser to talk to Genie."
-                                 : "Didn't catch that. Try again, or type instead.")]);
+      setInput("");
+      showVoiceProblem(e instanceof Error ? e.message : "unknown");
     } finally {
       setListening(false);
       stopListeningRef.current = null;
     }
+  }
+
+  // A voice problem, explained in the chat (red), e.g. "Microphone access is blocked...".
+  function showVoiceProblem(code: string) {
+    const text = code === "unsupported"
+      ? "This browser can't listen (Firefox has no speech recognition). Use Chrome, Edge or Safari, or type instead."
+      : listenErrorMessage(code);
+    setMessages((current) => [...current, message("status", text, { error: true })]);
   }
 
   // Voice out: turn reading replies aloud on or off (remembered on this device).
@@ -240,7 +251,8 @@ export function ChatPage({ profile }: { profile: Profile }) {
     setSpeakReplies(on);
     speakRef.current = on;
     saveSpeakSetting(on);
-    if (!on) stopSpeaking();
+    if (on) primeSpeech();  // inside the click, so the browser lets this page speak the next replies
+    else stopSpeaking();
   }
 
   function onSubmit(event: FormEvent) {
@@ -310,13 +322,12 @@ export function ChatPage({ profile }: { profile: Profile }) {
         </div>
 
         <form className="composer" onSubmit={onSubmit}>
-          {canListen() && (
-            <button type="button" className={listening ? "icon-button listening" : "icon-button"} onClick={toggleListening}
-                    disabled={busy} aria-pressed={listening} aria-label={listening ? "Stop listening" : "Speak your order"}
-                    title={listening ? "Listening… tap to stop" : "Speak your order"}>
-              {listening ? <Square size={16} aria-hidden="true" /> : <Mic size={18} aria-hidden="true" />}
-            </button>
-          )}
+          <button type="button" className={listening ? "icon-button listening" : "icon-button"} onClick={toggleListening}
+                  disabled={busy} aria-pressed={listening} aria-label={listening ? "Stop listening" : "Speak your order"}
+                  title={!canListen() ? "Voice input needs Chrome, Edge or Safari"
+                         : listening ? "Listening… tap to stop" : "Speak your order"}>
+            {listening ? <Square size={16} aria-hidden="true" /> : <Mic size={18} aria-hidden="true" />}
+          </button>
           <input ref={inputRef} value={input} onChange={(e) => setInput(e.target.value)} maxLength={2000}
                  placeholder={listening ? "Listening…" : "e.g. paneer biryani under ₹400, no dairy"} disabled={busy} autoFocus />
           {canSpeak() && (
