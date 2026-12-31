@@ -36,6 +36,8 @@ REFERENCE = re.compile(r"\b(make it|same|another|one more|swap|replace|that one|
 PRICE_OR_TIME = re.compile(r"₹|\b(rs\.?|rupees|minutes?|mins?|under|below|budget|cheap|ke andar)\b", re.IGNORECASE)
 
 # Off topic: a sum like "400 + 350" or "what is 12*4", or a general question / task with nothing about food.
+# "200-300" or "7 - 8" is a range (a budget, a time, a count), not a subtraction.
+RANGE = re.compile(r"(?<![\d.])(\d+)\s*[-\u2013]\s*(\d+)(?![\d.])")
 MATH = re.compile(r"\d+(\.\d+)?\s*([-+*/x×÷^%]|plus|minus|times|into|divided by)\s*\d", re.IGNORECASE)
 GENERAL_QUESTION = re.compile(
     r"^\s*(who|what|when|where|why|how|which|is|are|can you|could you|tell me|explain|define|write|calculate|"
@@ -45,7 +47,8 @@ ON_TOPIC = re.compile(
     r"eat\w*|hungry|meal|price\w*|cost\w*|cheap\w*|budget|rat(e|ed|ing)|options?|recommend\w*|suggest\w*|best|"
     r"popular|first|second|third|last|one|two|three|more|else|others?|address|pay\w*|bill|total|preview|"
     r"confirm\w*|allerg\w*|diet|spic\w*|usual|same|again|long|take|time|wait\w*|late|kitna|kab|kahan|der|"
-    r"kya khana)\b", re.IGNORECASE)
+    r"kya khana|ingredients?|contain\w*|gluten|dairy|nuts?|peanuts?|soy|shellfish|vegan|discounts?|offers?|"
+    r"coupons?|it|them|remove|health\w*)\b", re.IGNORECASE)
 COURTESY = re.compile(r"^\s*(hi|hello|hey|thanks?|thank you|thx|bye|ok|okay|cool|great|namaste|shukriya|"
                       r"dhanyavad|how are you)\b", re.IGNORECASE)
 
@@ -72,11 +75,17 @@ def food_words() -> frozenset[str]:
     return frozenset(words - NOT_ANCHORS)
 
 
+# "20 + 30" -> True. "200-300 rupees" and "2-3 veg starters" -> False.
+def is_maths(text: str) -> bool:
+    without_ranges = RANGE.sub(lambda m: " " if int(m[1]) < int(m[2]) else m[0], text)
+    return bool(MATH.search(without_ranges))
+
+
 # Maths or a general question with nothing about food in it.
 def is_off_topic(text: str) -> bool:
-    if MATH.search(text):
-        return True
     words = set(re.findall(r"[a-z]+", text.lower()))
+    if is_maths(text) and not words & food_words():
+        return True
     if words & food_words() or ON_TOPIC.search(text) or REFERENCE.search(text) or COURTESY.search(text):
         return False
     return bool(GENERAL_QUESTION.search(text))

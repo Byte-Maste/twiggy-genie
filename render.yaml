@@ -24,9 +24,21 @@ services:
         sync: false
       - key: LLM_FALLBACK_MODELS  # e.g. gemini-3.1-flash-lite,gemini-3.5-flash (used when the main model's daily quota runs out)
         sync: false
-      - key: EVAL_TOKEN_ENABLED
+      - key: EVAL_TOKEN_ENABLED   # on for the judges; set to "false" before real users (it creates accounts for anyone)
         value: "true"
+      - key: CLIENT_IP_HEADER     # the caller's real address on Render; X-Forwarded-For can be faked
+        value: cf-connecting-ip
       - key: GOOGLE_CLIENT_ID  # optional: "Continue with Google" (OAuth client id, no secret); unset = button hidden
+        sync: false
+      - key: SMTP_HOST         # optional: Amazon SES, e.g. email-smtp.ap-south-1.amazonaws.com; unset = no emails. See docs/DEPLOY.md
+        sync: false
+      - key: SMTP_PORT         # SES with STARTTLS; the free plan blocks 25, 465 and 587
+        value: "2587"
+      - key: SMTP_USERNAME
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: EMAIL_FROM        # e.g. Twiggy Genie <genie@example.com>
         sync: false
       - key: SIM_SPEED
         value: "10"

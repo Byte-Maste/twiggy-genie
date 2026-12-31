@@ -1,8 +1,9 @@
-// Orders panel: your recent orders, with live status pushed from the server (SSE on /api/orders/{id}/events).
+// Orders panel: your recent orders, with live status pushed from the server (orderStream.ts).
 
 import { useEffect, useRef, useState } from "react";
 import { Package } from "lucide-react";
-import { api, getToken, type Order, type OrderStatus } from "./api";
+import { api, type Order, type OrderStatus } from "./api";
+import { watchOrder } from "./orderStream";
 
 export const STEPS: OrderStatus[] = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"];
 const FINISHED: OrderStatus[] = ["DELIVERED", "CANCELLED"];
@@ -31,22 +32,15 @@ export function OrdersPanel({ version, onStatus }: Props) {
   // Listen for status changes of every order that isn't finished yet.
   const activeIds = orders.filter((o) => !FINISHED.includes(o.status)).map((o) => o.order_id).join(",");
   useEffect(() => {
-    const token = getToken();
-    if (!activeIds || !token) return;
-    const sources = activeIds.split(",").map((orderId) => {
-      const source = new EventSource(`/api/orders/${orderId}/events?token=${encodeURIComponent(token)}`);
-      source.addEventListener("status", (event) => {
-        const status = JSON.parse((event as MessageEvent).data).status as OrderStatus;
-        const order = ordersRef.current.find((o) => o.order_id === orderId);
-        if (order && order.status !== status) {
-          onStatus(order, status);  // tell the chat once, outside the state update
-          setOrders((current) => current.map((o) => (o.order_id === orderId ? { ...o, status } : o)));
-        }
-        if (FINISHED.includes(status)) source.close();
-      });
-      return source;
-    });
-    return () => sources.forEach((s) => s.close());
+    if (!activeIds) return;
+    const stops = activeIds.split(",").map((orderId) => watchOrder(orderId, (status) => {
+      const order = ordersRef.current.find((o) => o.order_id === orderId);
+      if (order && order.status !== status) {
+        onStatus(order, status);  // tell the chat once, outside the state update
+        setOrders((current) => current.map((o) => (o.order_id === orderId ? { ...o, status } : o)));
+      }
+    }));
+    return () => stops.forEach((stop) => stop());
   }, [activeIds]);
 
   // Cancel (the server only allows it before preparation starts).

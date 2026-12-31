@@ -104,7 +104,7 @@ class OrderSimulator:
             try:
                 await self.tick_fn()
             except Exception:
-                log.exception("simulator tick failed")
+                log.exception("background tick failed")
             finally:
                 self.running = False
             try:

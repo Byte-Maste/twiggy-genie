@@ -58,7 +58,7 @@ Deployment (Render + Neon, or a server with HTTPS and backups): [`docs/DEPLOY.md
 **Developing** (API on your machine):
 
 ```sh
-docker compose up -d postgres
+docker compose up -d postgres mailpit               # mailpit = test inbox for emails: http://127.0.0.1:8025
 python -m venv .venv && .venv/Scripts/pip install -r requirements-dev.txt   # Windows path; bin/ on Linux/macOS
 cd backend
 python -m app.migrate && python -m app.seed
@@ -104,7 +104,13 @@ cards aren't stored.
 checks the signature against Google's public keys, that it was issued for our client id, that it hasn't expired,
 and that the email is verified. Only a Client ID is needed, no secret. See [docs/DEPLOY.md](docs/DEPLOY.md). A new
 Google user is asked for their food profile first (`PROFILE_REQUIRED`). An existing account with the same email is
-linked. Tests sign tokens with their own RSA key, so every check runs for real.
+linked; if its address was never confirmed, its old password, sessions and tokens are removed. Tests sign tokens with
+their own RSA key, so every check runs for real.
+
+**Your account** (`account.py`, `email_links.py`, `retention.py`): with an SMTP server configured, new accounts get an
+email to confirm the address, and **Forgot password?** emails a link that works once, for an hour. On the Profile page
+you can delete the account, and in the sidebar any chat. Deleted data is erased for good after 30 days
+(`RETENTION_DAYS`), orders included; signing in before then restores the account.
 
 ## Test token (for automated tests)
 
@@ -157,7 +163,7 @@ npx @modelcontextprotocol/inspector --cli https://twiggy-genie-d1kl.onrender.com
 | `update_cart_item` | Change a quantity ("make it two"); 0 removes the dish. |
 | `view_cart` | The cart with totals, ETA and warnings. |
 | `preview_order` | Checks the cart and returns a single-use `confirmation_id`, valid 5 minutes. |
-| `place_order` | Needs that `confirmation_id`. Above ₹2,000 it asks the user directly (MCP elicitation) or requires a second confirmation. |
+| `place_order` | Needs that `confirmation_id`. Above ₹2,000 it asks the user directly where the client supports it (MCP elicitation, older protocol versions), or requires a second call with `acknowledge_high_value`, which only counts after the first was answered `HIGH_VALUE_CONFIRMATION_REQUIRED`. |
 | `track_order` | Status, remaining ETA, history. |
 | `cancel_order` | Only before preparation starts. |
 | `get_profile` | The user's diet, allergens, city and budget (read only). |
@@ -273,13 +279,14 @@ dataset can't fulfil (now checked against the data). Every number is in [Evals](
 
 ## Tests
 
-`cd backend && python -m pytest` runs **205 tests** over real HTTP and a disposable PostgreSQL database. Nothing
+`cd backend && python -m pytest` runs **273 tests** over real HTTP and a disposable PostgreSQL database. Nothing
 under test is mocked. They cover:
 - every way a confirmation id can be wrong (made up, expired, reused, someone else's, cart or address changed);
 - 5 simultaneous `place_order` calls producing exactly one order;
 - allergen and diet traps, closed restaurants, cross-user isolation;
 - injected descriptions;
 - the order lifecycle;
+- email links, password reset, and erasing deleted accounts and chats;
 - the MCP tools, the Genie guards, streaming, and the many-users worker pool.
 
 ## Evals
@@ -380,7 +387,8 @@ now gives the Hinglish line too. An English spot check after the change (intents
 
 ## Known limits
 
-- MCP clients that don't support elicitation can set `acknowledge_high_value` themselves for totals above ₹2,000.
+- MCP clients that don't support elicitation can still set `acknowledge_high_value` themselves for totals above ₹2,000,
+  but only on a second call: the first is always refused with an instruction to ask the user.
   The server still requires the flag, a fresh preview, and every other check.
 - Small local models (qwen3 1.7b and 4b) are slow on modest laptops and sometimes misuse tool arguments. Genie
   cleans up the common mistakes in code, but a cloud model gives much better replies.

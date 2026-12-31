@@ -4,7 +4,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { CloudSun, History, Mic, PanelLeft, SendHorizontal, SquarePen, Sparkles, Square, Volume2, VolumeX } from "lucide-react";
-import { api, type Cart, type ConversationOut, type Order, type OrderHistory, type OrderStatus, type Preview,
+import { ApiError, api, type Cart, type ConversationOut, type Order, type OrderHistory, type OrderStatus, type Preview,
          type Menu, type MenuDish, type Profile, type SearchResult, type Suggestions, type UsualDish } from "./api";
 import { CartPanel } from "./CartPanel";
 import { MenuCard } from "./MenuCard";
@@ -67,6 +67,8 @@ interface ChatMessage {
   error?: boolean;
   stats?: string;
 }
+
+const POLL_MS = 2000;   // how often to check on a reply that was still being written when the page opened
 
 const EXAMPLES = [
   "Something spicy under ₹300 that arrives in 30 minutes",
@@ -139,8 +141,12 @@ export function ChatPage({ profile, pendingMessage, onPendingSent }: Props) {
   const speakRef = useRef(speakReplies);                         // read by the stream handler
   const stopListeningRef = useRef<(() => void) | null>(null);
   const latestPreviewRef = useRef<string | undefined>(undefined);  // the newest confirmation id seen
+  const pollRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const streamingRef = useRef(false);   // sendChat is running
+  const closedRef = useRef(false);      // this page was closed (another tab, or signed out)
+  const sentRef = useRef(false);   // a message was sent while a saved chat was loading
 
   // Set the open chat (state, ref and the saved id for refreshes).
   function setConversationId(id: string | null) {
@@ -153,20 +159,65 @@ export function ChatPage({ profile, pendingMessage, onPendingSent }: Props) {
   async function openConversation(id: string) {
     setHistoryOpen(false);
     if (busy) return;
+    sentRef.current = false;
     try {
       const convo = await api<ConversationOut>(`/chat/${encodeURIComponent(id)}/messages`);
-      setMessages(savedMessages(profile, convo));
+      if (sentRef.current) return;   // the user already wrote something while this was loading: keep that chat
       setConversationId(convo.id);
       setEnded(convo.ended);
       latestPreviewRef.current = undefined;
-    } catch {
-      newChat();
+      showSaved(convo);
+    } catch (e) {
+      // Only a chat that's really gone starts a new one; a network problem keeps it for the next refresh.
+      if (e instanceof ApiError && e.status === 404) newChat();
+      else setMessages([greeting(profile), message("genie", "Couldn't load this chat. Refresh to try again.", { error: true })]);
     }
+  }
+
+  // Show a saved chat. If Genie is still answering (the page was refreshed or the tab changed mid-reply), show that
+  // and look again every two seconds until the answer is there.
+  function showSaved(convo: ConversationOut) {
+    const saved = savedMessages(profile, convo);
+    setMessages(convo.busy ? [...saved, message("genie", "", { pending: true })] : saved);
+    setBusy(convo.busy);
+    if (convo.busy) pollRef.current = setTimeout(() => checkAgain(convo), POLL_MS);
+  }
+
+  async function checkAgain(previous: ConversationOut) {
+    try {
+      const convo = await api<ConversationOut>(`/chat/${encodeURIComponent(previous.id)}/messages`);
+      if (closedRef.current || convoRef.current !== convo.id) return;
+      if (convo.busy) {
+        pollRef.current = setTimeout(() => checkAgain(convo), POLL_MS);
+        return;
+      }
+      showSaved(convo);
+      refreshCart();
+      setOrdersVersion((v) => v + 1);
+      setHistoryVersion((v) => v + 1);
+    } catch {
+      if (!closedRef.current) pollRef.current = setTimeout(() => checkAgain(previous), POLL_MS);
+    }
+  }
+
+  // Stop checking when the page closes.
+  useEffect(() => {
+    closedRef.current = false;
+    return () => {
+      closedRef.current = true;
+      clearTimeout(pollRef.current);
+    };
+  }, []);
+
+  function refreshCart() {
+    api<Cart>("/cart").then(setCart).catch(() => {});
   }
 
   // Start a fresh chat (the old one stays in the sidebar).
   function newChat() {
     setHistoryOpen(false);
+    clearTimeout(pollRef.current);
+    if (!streamingRef.current) setBusy(false);   // a reply being streamed right now still has to finish
     setMessages([greeting(profile)]);
     setConversationId(null);
     setEnded(false);
@@ -203,7 +254,7 @@ export function ChatPage({ profile, pendingMessage, onPendingSent }: Props) {
 
   // Show the current cart when the page opens.
   useEffect(() => {
-    api<Cart>("/cart").then(setCart).catch(() => {});
+    refreshCart();
   }, []);
 
   // Keep the newest message in view.
@@ -271,6 +322,8 @@ export function ChatPage({ profile, pendingMessage, onPendingSent }: Props) {
         update(replyId, (m) => ({ ...m, text: data.message, pending: false, error: true }));
         if (data.code === "NOT_FOUND" || data.code === "CONVERSATION_ENDED") setConversationId(null);
         setHistoryVersion((v) => v + 1);
+        refreshCart();                               // the turn may have changed the cart or placed the order
+        setOrdersVersion((v) => v + 1);
         break;
     }
   }
@@ -288,6 +341,8 @@ export function ChatPage({ profile, pendingMessage, onPendingSent }: Props) {
   async function send(text: string) {
     const trimmed = text.trim();
     if (!trimmed || busy) return;
+    sentRef.current = true;
+    streamingRef.current = true;
     const reply = message("genie", "", { pending: true });
     setMessages((current) => [...current, message("user", trimmed), reply]);
     setInput("");
@@ -298,6 +353,7 @@ export function ChatPage({ profile, pendingMessage, onPendingSent }: Props) {
       update(reply.id, (m) => ({ ...m, text: "Couldn't reach Genie. Is the server running?", pending: false, error: true }));
     } finally {
       update(reply.id, (m) => (m.pending ? { ...m, pending: false } : m));
+      streamingRef.current = false;
       setBusy(false);
       inputRef.current?.focus();
     }
@@ -372,7 +428,8 @@ export function ChatPage({ profile, pendingMessage, onPendingSent }: Props) {
   return (
     <div className="chat-layout">
       <ChatHistory activeId={conversationId} version={historyVersion} open={historyOpen}
-                   onClose={() => setHistoryOpen(false)} onOpen={openConversation} onNew={newChat} />
+                   onClose={() => setHistoryOpen(false)} onOpen={openConversation} onNew={newChat}
+                   onDeleted={(id) => { if (id === convoRef.current) newChat(); }} />
       <section className="chat">
         <div className="chat-toolbar">
           <button className="ghost" onClick={() => setHistoryOpen(true)}><PanelLeft size={16} aria-hidden="true" /> History</button>

@@ -41,6 +41,11 @@ RestaurantId = Annotated[str, Field(description="Restaurant id, e.g. 'R001'", ma
 DishId = Annotated[str, Field(description="Dish id, e.g. 'D0001'", max_length=10)]
 
 
+AvoidAllergens = Annotated[list[str] | None, Field(
+    max_length=20, description="Extra allergens the user wants to avoid right now, on top of their profile, e.g. "
+                               "'no dairy' -> ['dairy']. Known: gluten, tree_nut, peanut, soy, dairy, egg, shellfish")]
+
+
 # Checks every request's bearer token. Unknown or revoked tokens get a 401 before any tool runs.
 class TwiggyTokenVerifier(TokenVerifier):
     # Return the user behind this token, or None (the client gets a 401).
@@ -110,24 +115,26 @@ def build_mcp() -> FastMCP:
             ge=0, le=5, description="Spice 0 (none) .. 5 (very hot). 'spicy' -> 4")] = None,
         max_spice: Annotated[int | None, Field(
             ge=0, le=5, description="'mild' / 'less spicy' / 'light' -> 2")] = None,
+        avoid_allergens: AvoidAllergens = None,
         limit: Annotated[int, Field(ge=1, le=20)] = 10,
     ) -> SearchResult:
         """Search restaurants in the user's city. Only dishes the user may eat (diet and allergens from their
         profile) are counted, so you don't need to filter for those. Set only the fields the user asked for.
-        Each result lists its best matching dishes (id, price, spice, ETA)."""
+        Each result lists its best matching dishes (id, price, spice, allergens, ETA)."""
         args = given(locals())
         return await run("search_restaurants", catalog.search(current_user_id(), catalog.SearchFilters(
             query=query, cuisine=cuisine, veg_only=veg_only, max_price=max_price, min_rating=min_rating,
             max_eta_minutes=max_eta_minutes, open_now=open_now, dish_query=dish_query,
-            min_spice=min_spice, max_spice=max_spice, limit=limit,
+            min_spice=min_spice, max_spice=max_spice, avoid_allergens=avoid_allergens, limit=limit,
         )), args)
 
     # Tool: a restaurant's menu, with allowed/blocked marked for this user.
     @mcp.tool(annotations=READ_ONLY)
-    async def get_menu(restaurant_id: RestaurantId) -> Menu:
+    async def get_menu(restaurant_id: RestaurantId, avoid_allergens: AvoidAllergens = None) -> Menu:
         """Full menu of a restaurant. Each dish says allowed_for_you and, if not, blocked_reasons
         (allergen, diet, closed)."""
-        return await run("get_menu", catalog.get_menu(current_user_id(), restaurant_id), given(locals()))
+        args = given(locals())
+        return await run("get_menu", catalog.get_menu(current_user_id(), restaurant_id, avoid_allergens), args)
 
     # Tool: add a dish (refused if it breaks the safety rules).
     @mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False})
@@ -135,10 +142,13 @@ def build_mcp() -> FastMCP:
         dish_id: DishId,
         qty: Annotated[int, Field(ge=1, le=20)] = 1,
         replace_cart: Annotated[bool, Field(description="Empty a cart from another restaurant first")] = False,
+        avoid_allergens: AvoidAllergens = None,
     ) -> Cart:
         """Add a dish to the cart. Refused (POLICY_VIOLATION) if it breaks the user's diet or contains one of
         their allergens, and refused if the restaurant is closed."""
-        return await run("add_to_cart", cart.add_item(current_user_id(), dish_id, qty, replace_cart), given(locals()))
+        args = given(locals())
+        return await run("add_to_cart", cart.add_item(current_user_id(), dish_id, qty, replace_cart, avoid_allergens),
+                         args)
 
     # Tool: change a quantity, or remove a dish with 0.
     @mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True})
@@ -157,10 +167,11 @@ def build_mcp() -> FastMCP:
 
     # Tool: check the cart and get a single-use confirmation id.
     @mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False})
-    async def preview_order() -> Preview:
+    async def preview_order(avoid_allergens: AvoidAllergens = None) -> Preview:
         """Check the cart and return a confirmation_id (valid 5 minutes, single use). Show the preview to the
         user and wait for an explicit yes before calling place_order."""
-        return await run("preview_order", orders.preview(current_user_id()))
+        args = given(locals())
+        return await run("preview_order", orders.preview(current_user_id(), avoid_allergens), args)
 
     # Tool: place the order with that confirmation id (never without it).
     @mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False})
@@ -169,7 +180,8 @@ def build_mcp() -> FastMCP:
                                               max_length=100)],
         ctx: Context,
         acknowledge_high_value: Annotated[bool, Field(
-            description="Set true only after the user confirmed a total above ₹2,000 a second time")] = False,
+            description="Set true only after the user confirmed a total above ₹2,000 a second time. It is ignored until "
+                        "place_order has answered HIGH_VALUE_CONFIRMATION_REQUIRED once")] = False,
     ) -> OrderOut:
         """Place the order. Requires a valid, unexpired confirmation_id from preview_order for the current cart.
         Only call this after the user explicitly confirmed the preview."""
@@ -187,6 +199,8 @@ def build_mcp() -> FastMCP:
         try:
             question = str(high_value_error).split(": ", 1)[-1] + " Place the order?"
             answer = await asyncio.wait_for(ctx.elicit(question, bool), 120)
+        except TimeoutError:
+            answer = None  # the human was asked and didn't answer: that's not a yes
         except Exception:
             # The client can't ask the human: the assistant has to ask and pass acknowledge_high_value=true.
             log.info("user=%s tool=place_order high value: client can't ask the human, needs a second yes",
@@ -194,6 +208,7 @@ def build_mcp() -> FastMCP:
             raise high_value_error from None
         if getattr(answer, "action", None) != "accept" or getattr(answer, "data", False) is not True:
             log.warning("user=%s tool=place_order high value: the human DECLINED", short_id(user_id))
+            await orders.void_confirmation(user_id, confirmation_id)  # so the assistant can't acknowledge it instead
             raise ToolError("USER_DECLINED: The user did not confirm the high-value order.")
         log.info("user=%s tool=place_order high value: the human confirmed", short_id(user_id))
         return await run("place_order", orders.place(user_id, confirmation_id, True), {**args, "elicited": True})

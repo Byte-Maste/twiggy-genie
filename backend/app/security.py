@@ -1,7 +1,9 @@
 # Security helpers: password hashing (argon2id), login tokens (JWT), MCP tokens and confirmation ids.
 
+import asyncio
 import hashlib
 import secrets
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
@@ -11,6 +13,9 @@ from argon2.exceptions import InvalidHashError, VerificationError
 
 API_TOKEN_PREFIX = "twg_"
 password_hasher = PasswordHasher()
+# argon2 is slow on purpose (about 0.1s and 64 MB each), so it runs in these threads, never on the event loop.
+# Only two at once: more could use up a small server's memory.
+_password_threads = ThreadPoolExecutor(max_workers=2, thread_name_prefix="argon2")
 
 
 # Hash a password with argon2id before storing it.
@@ -24,6 +29,21 @@ def verify_password(password_hash: str, password: str) -> bool:
         return password_hasher.verify(password_hash, password)
     except (VerificationError, InvalidHashError):
         return False
+
+
+# Hash a password without blocking the event loop.
+async def hash_password_async(password: str) -> str:
+    return await asyncio.get_running_loop().run_in_executor(_password_threads, hash_password, password)
+
+
+# Check a password without blocking the event loop. No stored hash (unknown email, Google-only account) still does
+# the same amount of work, so the response time doesn't reveal which emails exist.
+async def verify_password_async(password_hash: str | None, password: str) -> bool:
+    loop = asyncio.get_running_loop()
+    if password_hash is None:
+        await loop.run_in_executor(_password_threads, hash_password, password)
+        return False
+    return await loop.run_in_executor(_password_threads, verify_password, password_hash, password)
 
 
 # A new MCP token, e.g. "twg_3f9...". Only its hash is ever stored.

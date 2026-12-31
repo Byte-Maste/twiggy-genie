@@ -7,7 +7,8 @@ from datetime import datetime
 import pytest
 
 from app import safety_rules as policy
-from app.allergens import normalize
+from app.allergens import avoided_in_chat, normalize
+from app.errors import AppError
 from app.delivery_time import eta_minutes, haversine_km, travel_minutes
 from app.opening_hours import IST, is_open_now, next_opening, within_hours
 from app.injection_filter import sanitize_description
@@ -58,7 +59,24 @@ def test_allergen_synonyms():
     assert normalize(["Peanuts", "milk", "prawns"]) == ["dairy", "peanut", "shellfish"]
     assert normalize(["nuts"]) == ["peanut", "tree_nut"]
     assert normalize(["tree_nut", "TREE NUT"]) == ["tree_nut"]
-    assert normalize(["sesame"]) == ["sesame"]  # unknown kept, matches nothing
+    assert normalize(["cheese", "Ghee", "maida", "none"]) == ["dairy", "gluten"]
+    with pytest.raises(AppError, match="UNKNOWN_ALLERGEN"):  # no data for it: refused, never silently ignored
+        normalize(["dairy", "sesame"])
+
+
+@pytest.mark.parametrize("messages,avoided", [
+    (["paneer biryani under 400, no dairy"], ["dairy"]),
+    (["I'm allergic to nuts and cheese"], ["dairy", "peanut", "tree_nut"]),
+    (["gluten and dairy free please"], ["dairy", "gluten"]),
+    (["I can\u2019t eat shellfish"], ["shellfish"]),
+    (["egg nahi chahiye"], ["egg"]),
+    (["no dairy", "chicken biryani"], ["dairy"]),          # stays for the whole chat
+    (["no dairy", "dairy is fine"], []),
+    (["no dairy", "is dairy fine?"], ["dairy"]),           # a question is not permission
+    (["I'm not allergic to nuts"], []), (["egg curry"], []), (["no problem"], []), (["no paneer"], []),
+])
+def test_allergens_to_avoid_from_the_chat(messages, avoided):
+    assert avoided_in_chat(messages) == avoided
 
 
 def ist(h, m=0):

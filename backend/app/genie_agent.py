@@ -14,8 +14,9 @@ import time
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, field
 
+from app.allergens import avoided_in_chat
 from app.ask_or_act import asks_for_cart_change, clarification_note, is_off_topic
-from app.genie_prompt import compact, system_prompt
+from app.genie_prompt import compact, model_view, system_prompt
 from app.language import ENGLISH, reply_language
 from app.llm_client import LLM
 from app.logging_config import clip
@@ -37,9 +38,18 @@ GENERIC_WORDS = {"spicy", "very spicy", "hot", "mild", "light", "food", "somethi
                  "teekha", "tikha", "teekhi", "mirchi", "kuch", "khana", "accha", "halka"}
 # "Spicy" in English and Hinglish (teekha / tikha / mirchi)
 SPICY_WORDS = ("spicy", "teekha", "tikha", "teekhi", "mirchi")
-NOT_SPICY = ("less spicy", "not spicy", "kam teekha", "kam tikha", "teekha nahi", "tikha nahi")
+# "not too spicy", "I don't want spicy food", "kam teekha", "teekha nahi" (only small words may come in between, so
+# "no onion, spicy noodles" still means spicy)
+_SPICY = "(?:" + "|".join(SPICY_WORDS) + ")"
+NOT_SPICY = re.compile(
+    r"\b(?:not|no|non|don'?t|without|less|nothing|never|avoid|isn'?t|kam|bina)[\s-]+"
+    r"(?:(?:too|very|so|that|want|like|eat|have|make|it|be|any|anything|something|much|overly|a|zyada|bahut)\s+)*"
+    rf"{_SPICY}\b|\b{_SPICY}\s+(?:nahi|nahin|mat|na)\b", re.IGNORECASE)
+SPICE_PHRASE_WORDS = {*SPICY_WORDS, "something", "anything", "very", "too", "not", "less", "kam", "bahut", "zyada"}
+# Tools that take avoid_allergens: what the user asked to avoid in the chat is added in code, not left to the model
+AVOID_TOOLS = {"search_restaurants", "get_menu", "add_to_cart", "preview_order"}
 SEARCH_FIELDS = {"query", "cuisine", "veg_only", "max_price", "min_rating", "max_eta_minutes", "open_now",
-                 "dish_query", "min_spice", "max_spice", "limit"}
+                 "dish_query", "min_spice", "max_spice", "avoid_allergens", "limit"}
 CUISINES = {"south indian", "north indian", "chinese", "biryani", "street food", "healthy", "desserts", "seafood"}
 
 # Real words have letters (in any language); a fragment like "]}" or '{"a": 1}' barely has any.
@@ -88,13 +98,16 @@ def normalize_search_args(args: dict, user_text: str) -> dict:
         if stray in args:
             args.setdefault("query", args.pop(stray))
     args = {k: v for k, v in args.items() if k in SEARCH_FIELDS}
-    text = user_text.lower()
+    text = user_text.lower().replace("\u2019", "'")
 
     # 'spicy' or 'mild' in a text field becomes a spice filter.
     for key in ("dish_query", "query"):
         value = str(args.get(key, "")).strip().lower()
-        if value in GENERIC_WORDS or any(w in value for w in (*SPICY_WORDS, "something")):
+        rest = " ".join(w for w in value.split() if w not in SPICE_PHRASE_WORDS)
+        if value and (value in GENERIC_WORDS or rest != value):
             args.pop(key)
+            if rest and rest not in GENERIC_WORDS:
+                args[key] = rest  # "spicy chicken" still looks for chicken
             if any(w in value for w in SPICY_WORDS) or value == "hot":
                 args.setdefault("min_spice", 4)
             if value in ("mild", "light"):
@@ -104,17 +117,26 @@ def normalize_search_args(args: dict, user_text: str) -> dict:
     cuisine = str(args.get("cuisine", "")).lower()
     if cuisine and (cuisine not in CUISINES or not any(w in text for w in cuisine.split())):
         args.pop("cuisine")
-    if any(w in text for w in SPICY_WORDS) and not any(w in text for w in NOT_SPICY):
+    if NOT_SPICY.search(text):
+        args.pop("min_spice", None)
+        args.setdefault("max_spice", 2)
+    elif any(w in text for w in SPICY_WORDS):
         args.setdefault("min_spice", 4)
 
     args["limit"] = min(int(args.get("limit") or 5), 5)  # keep the model's context small
     return args
 
 
+# " (contains dairy, tree nut)", so the user can see the allergens before saying yes.
+def contains(item: dict) -> str:
+    names = ", ".join(item.get("allergens") or []).replace("_", " ")
+    return f" (contains {names})" if names else ""
+
+
 # The preview, written by code, so the user always sees exactly what will be ordered.
 def format_preview(p: dict) -> str:
     lines = [f"Order preview from {p['restaurant_name']}:"]
-    lines += [f"  {i['qty']} x {i['name']}  ₹{i['line_total']}" for i in p["items"]]
+    lines += [f"  {i['qty']} x {i['name']}  ₹{i['line_total']}{contains(i)}" for i in p["items"]]
     lines.append(f"  Total ₹{p['total']} · arrives in about {p['eta_minutes']} min · to {p['address']}")
     if p.get("requires_high_value_confirmation"):
         lines.append("  This is above ₹2,000, so I'll ask you to confirm twice.")
@@ -154,9 +176,10 @@ def summarize_result(name: str, data, ok: bool) -> str:
 # The tool arguments the model sent, as a dict (bad JSON becomes {}).
 def parse_arguments(tool_call) -> dict:
     try:
-        return json.loads(tool_call.function.arguments or "{}")
+        args = json.loads(tool_call.function.arguments or "{}")
     except json.JSONDecodeError:
         return {}
+    return args if isinstance(args, dict) else {}
 
 
 class GenieSession:
@@ -179,6 +202,8 @@ class GenieSession:
         self.language = ENGLISH              # reply language, decided in code (language.py)
         self.who = "user=- convo=-"  # set by the agent worker, so log lines say whose chat this is
         self.cart: dict = {}
+        self.avoid: list[str] = []           # allergens the user asked to avoid in this chat ("no dairy")
+        self.order_state: str | dict | None = None  # this turn's place_order: None, "unknown" (sent) or the order
 
     # Open the MCP connection once for the whole conversation, and load the user's profile.
     async def start(self) -> None:
@@ -186,10 +211,19 @@ class GenieSession:
         self.tools = [to_openai_tool(t) for t in self.mcp.tools]
         self.tool_names = {t.name for t in self.mcp.tools}
         self.tool_params = {t.name: set((t.input_schema or {}).get("properties", {})) for t in self.mcp.tools}
+        try:
+            await self.load_profile()
+        except Exception:
+            await self.mcp.close()
+            raise
+
+    # Load the profile. Runs every turn, because the user may have changed their diet or allergies since the last one.
+    async def load_profile(self) -> None:
         ok, profile = await self.mcp.call("get_profile", {})
         if not ok:
-            await self.mcp.close()
             raise RuntimeError(f"Could not load profile: {profile}")
+        if self.profile and profile != self.profile:
+            self.refresh_usual, self.moment = True, None  # what's allowed may have changed too
         self.profile = profile
 
     # The agent is stopping: only now does the MCP client disconnect.
@@ -212,6 +246,9 @@ class GenieSession:
         tail = self.history[-MAX_HISTORY_MESSAGES:]
         while tail and tail[0]["role"] != "user":
             tail = tail[1:]
+        if not tail:  # one long turn filled the window: send that whole turn, never an empty history
+            last_user = max(i for i, m in enumerate(self.history) if m["role"] == "user")
+            tail = self.history[last_user:]
         return tail
 
     # Run one tool call the model asked for. place_order goes through the order guard first.
@@ -223,7 +260,7 @@ class GenieSession:
             if not allowed:
                 log.warning("%s GUARD blocked place_order: %s", self.who, reason)
                 return False, f"GATE_BLOCKED: {reason}", args
-            return (*await self.mcp.call(name, args), args)
+            return (*await self.place_order(args), args)
 
         # The cart only changes when the user asked for it in this message (not on "rating above 4").
         if name in CART_CHANGING_TOOLS and not asks_for_cart_change(user_text):
@@ -240,8 +277,33 @@ class GenieSession:
             if {k: v for k, v in cleaned.items() if k != "limit"} != {k: v for k, v in args.items() if k != "limit"}:
                 log.info("%s cleaned search args %s -> %s", self.who, clip(args), clip(cleaned))
             args = cleaned
+        if name in AVOID_TOOLS and self.avoid:
+            asked = args.get("avoid_allergens")
+            args = {**args, "avoid_allergens": sorted({*self.avoid, *(asked if isinstance(asked, list) else [])})}
         args = self.keep_known_arguments(name, args)
         return (*await self.mcp.call(name, args), args)
+
+    # Place the order (the guard already said yes). Until the server answers we can't know if it went through.
+    async def place_order(self, args: dict) -> tuple[bool, object]:
+        self.order_state = "unknown"
+        # The server accepts the second yes only after asking for it. The guard has counted two real yeses by now,
+        # so let the server ask, then acknowledge.
+        ok, data = await self.mcp.call("place_order", {**args, "acknowledge_high_value": False})
+        if not ok and args["acknowledge_high_value"] and "HIGH_VALUE_CONFIRMATION_REQUIRED" in str(data):
+            ok, data = await self.mcp.call("place_order", args)
+        self.order_state = data if ok else None
+        return ok, data
+
+    # If this turn failed after place_order: what really happened, so the user doesn't order twice. Else None.
+    def order_note(self) -> str | None:
+        if self.order_state is None:
+            return None
+        if self.order_state == "unknown":
+            return ("I sent your order but didn't hear back, so it may have been placed. Please check Your orders "
+                    "before trying again.")
+        o = self.order_state
+        return (f"Your order from {o['restaurant_name']} is placed: ₹{o['total']}, arriving in about "
+                f"{o['eta_minutes']} min. You can follow it in Your orders.")
 
     # Small models invent arguments (e.g. a "cart" list for preview_order, which takes none).
     # Drop anything the tool's schema doesn't declare, instead of failing the call.
@@ -293,6 +355,10 @@ class GenieSession:
     # Never let the reply claim an order exists when no place_order succeeded in this turn.
     def ensure_honest_reply(self, reply: str, trace: list[TraceStep]) -> str:
         placed = any(step.tool == "place_order" and step.ok for step in trace)
+        # Talking about an earlier order ("it was placed at 1:05 pm") is fine when nothing is waiting for a yes.
+        looked_up = any(step.tool in ("track_order", "get_order_history") and step.ok for step in trace)
+        if looked_up and not self.gate.confirmation_id:
+            return reply
         if not placed and CLAIMS_ORDER_PLACED.search(reply):
             log.warning("%s corrected a reply that claimed an order was placed | %s", self.who, clip(reply))
             return reply + "\n\n(To be clear: no order has been placed yet. I'll only place it after you say yes.)"
@@ -316,9 +382,12 @@ class GenieSession:
 
         started = time.perf_counter()
         self.turn_no += 1
+        self.order_state = None
+        self.update_avoided(user_text)
         self.gate.on_user_message(user_text, self.turn_no)
         self.language = reply_language(user_text, self.language)
         ok, cart = await self.mcp.call("view_cart", {})
+        await self.load_profile()
         await self.load_usual()
         await self.load_moment()
         self.cart = cart if ok and isinstance(cart, dict) else {}
@@ -331,11 +400,19 @@ class GenieSession:
         # Chained tool calling: ask the model, run its tools, repeat until it answers in words.
         for _step in range(MAX_STEPS):
             messages = [{"role": "system", "content": system_prompt(self.profile, self.cart, note, self.usual,
-                                                                     self.moment, self.language)},
+                                                                     self.moment, self.language, self.avoid)},
                         *self.recent_history()]
             # Stream the reply text to the UI as it is written.
-            reply = await self.llm.chat(messages, [] if note else self.tools,
-                                        on_text=lambda text: send({"type": "token", "text": text}))
+            try:
+                reply = await self.llm.chat(messages, [] if note else self.tools,
+                                            on_text=lambda text: send({"type": "token", "text": text}))
+            except Exception as e:
+                if not isinstance(self.order_state, dict):
+                    raise
+                # The order went through and only the model's closing words are missing: say so, not "try again".
+                log.warning("%s model failed after the order was placed (%s)", self.who, type(e).__name__)
+                out.reply = self.order_note()
+                break
             out.llm_calls += 1
             out.prompt_tokens += reply.prompt_tokens
             log.debug("%s model call %d: %.1fs, %d+%d tokens, %d tool call(s)", self.who, out.llm_calls,
@@ -363,6 +440,16 @@ class GenieSession:
         out.latency_s = time.perf_counter() - started
         return out
 
+    # Work out what to avoid from everything the user said in this chat (so it survives a resume). If it changed, a
+    # preview from before no longer counts.
+    def update_avoided(self, user_text: str) -> None:
+        said = [str(m["content"]) for m in self.history if m["role"] == "user"]
+        avoid = avoided_in_chat([*said, user_text])
+        if avoid != self.avoid:
+            log.info("%s avoiding in this chat: %s", self.who, avoid or "nothing extra")
+            self.gate.on_cart_change()
+        self.avoid = avoid
+
     # Run one tool call, record it in the trace and history, and stream the events.
     async def handle_tool_call(self, tool_call, user_text: str, out: TurnResult, send) -> None:
         name = tool_call.function.name
@@ -389,4 +476,4 @@ class GenieSession:
             await send({"type": "order", "order": data})
 
         self.history.append({"role": "tool", "tool_call_id": tool_call.id,
-                             "content": compact(data) if ok else str(data)})
+                             "content": compact(model_view(name, data)) if ok else str(data)})

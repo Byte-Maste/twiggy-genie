@@ -53,11 +53,40 @@ class GoogleSignInIn(BaseModel):
 
 class AuthConfigOut(BaseModel):
     google_client_id: str | None
+    password_reset: bool = Field(description="The server can send emails, so 'Forgot password?' works")
 
 
 class SessionOut(BaseModel):
     token: str
     expires_at: datetime
+    restored: bool = Field(default=False, description="Signing in cancelled a pending account deletion")
+
+
+class AccountOut(BaseModel):
+    email: str
+    email_verified: bool
+    has_password: bool
+    email_enabled: bool
+    verification_required: bool
+    retention_days: int
+
+
+class DeleteAccountIn(BaseModel):
+    password: str | None = Field(default=None, max_length=128)
+    confirm: Literal["DELETE"]
+
+
+class ForgotPasswordIn(BaseModel):
+    email: EmailStr
+
+
+class ResetPasswordIn(BaseModel):
+    token: str = Field(min_length=20, max_length=100)
+    password: str = Field(min_length=8, max_length=128)
+
+
+class VerifyEmailIn(BaseModel):
+    token: str = Field(min_length=20, max_length=100)
 
 
 class TokenCreateIn(BaseModel):
@@ -103,6 +132,7 @@ class DishSummary(BaseModel):
     price: int
     veg_type: str
     spice_level: int
+    allergens: list[str]
     eta_minutes: int
 
 
@@ -325,3 +355,4 @@ class ConversationOut(BaseModel):
     id: str
     ended: bool = Field(description="Ended chats can be read but not continued")
     messages: list[ChatMessageOut]
+    busy: bool = Field(default=False, description="Genie is still answering the last message")

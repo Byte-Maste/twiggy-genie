@@ -8,22 +8,27 @@
 import re
 from dataclasses import dataclass
 
-YES_WORDS = re.compile(
-    r"^\s*(yes|yeah|yep|yup|y|ok|okay|sure|confirm(ed)?|go ahead|place it|place (the )?order|order it|do it|"
-    r"haan|haan ji|haan bhai|ha|han|ji haan|theek hai|thik hai|bilkul|kar do|order kar do|order karo|chalega|"
-    r"pakka|done|confirm karo)\b",
-    re.IGNORECASE,
-)
-# English and Hinglish words that mean "not yet" or "change it" (mat = don't, ruko = wait, badlo = change,
-# lekin = but). Not "na" or "par": "kar do na" means "please do it" and "ghar par" means "at home".
-NO_WORDS = re.compile(r"\b(no|nah|nahi|nahin|mat|ruko|badlo|don'?t|do not|wait|stop|cancel|change|instead|but|"
-                      r"not yet|lekin)\b",
-                      re.IGNORECASE)
+# A message counts as a yes only if ALL of it is a yes: it starts with one of these phrases and nothing is left over
+# except harmless filler. So "ok not now", "sure, is it spicy?" and "yes but make it two" are not a yes; the worst that
+# can happen is that Genie asks once more.
+YES_PHRASE = (
+    r"(?:yes+|yeah|yep|yup|ya|y|ok|okay|sure|confirm(?:ed)?|go ahead|place it|place (?:the |my |this )?order|order it|"
+    r"do it|haan|ha|han|ji|theek hai|thik hai|bilkul|kar do|place kar do|order kar do|order karo|order kardo|"
+    r"chalega|pakka|done|confirm karo|confirm kar do|absolutely|definitely|of course|perfect|correct)")
+FILLER = (
+    r"(?:please|pls|plz|now|and|then|genie|bhai|yaar|na|thanks|thank you|great|good|cool|fine|i'?m sure|i am sure|"
+    r"i confirm|sounds good|looks good|that'?s (?:right|correct|fine|good)|that is (?:right|correct|fine|good)|"
+    r"all good|it|the order|my order|this order|to (?:my )?home|ghar par|bhej do|abhi|jaldi|both|again)")
+STARTS_WITH_YES = re.compile(rf"^\W*{YES_PHRASE}\b", re.IGNORECASE)
+YES_OR_FILLER = re.compile(rf"\b(?:{YES_PHRASE}|{FILLER})(?![\w'])", re.IGNORECASE)
 
 
-# "yes", "haan ji", "ok go ahead" -> True.  "yes but make it two", "wait" -> False.
+# "yes", "haan ji", "ok go ahead" -> True.  "yes but make it two", "ok not now", "sure, is it spicy?" -> False.
 def is_affirmative(text: str) -> bool:
-    return bool(YES_WORDS.search(text)) and not NO_WORDS.search(text)
+    text = text.replace("\u2019", "'")  # phones type a curly apostrophe
+    if "?" in text or not STARTS_WITH_YES.search(text):
+        return False
+    return not re.search(r"\w", YES_OR_FILLER.sub(" ", text))
 
 
 @dataclass

@@ -3,14 +3,16 @@
 # GET /api/chat lists the user's saved chats and GET /api/chat/{id}/messages reads one back (chat_history.py).
 
 import json
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
-from app import chat_history
+from app import chat_history, rate_limit
 from app.agent_worker import DONE, ERROR, AgentPool
-from app.auth import CurrentUser, bearer_token, current_user
+from app.auth import CurrentUser, bearer_token, current_user, require_verified_email
+from app.config import settings
 from app.errors import AppError, not_found
 from app.schemas import ConversationOut, ConversationSummary
 
@@ -27,10 +29,18 @@ def get_pool(request: Request) -> AgentPool:
     return request.app.state.agent_pool
 
 
+# Each message costs AI quota that everybody shares, so every user has a limit per minute and per day.
+def check_chat_limits(user: CurrentUser) -> None:
+    rate_limit.check(f"chat:{user.id}", settings().chat_messages_per_minute)
+    rate_limit.check(f"chat-day:{user.id}", settings().chat_messages_per_day, window_seconds=24 * 3600)
+
+
 # POST /api/chat
 @router.post("")
 async def chat_route(body: ChatIn, request: Request, stream: bool = True,
                      user: CurrentUser = Depends(current_user)):
+    await require_verified_email(user.id)
+    check_chat_limits(user)
     pool = get_pool(request)
     # Genie calls /mcp as this same user, with the token this request came with.
     convo = await pool.conversation(user.id, bearer_token(request), body.conversation_id)
@@ -65,11 +75,23 @@ async def list_chats_route(user: CurrentUser = Depends(current_user)) -> list[Co
 
 # GET /api/chat/{conversation_id}/messages: one saved chat, to show it again. Someone else's chat = not found.
 @router.get("/{conversation_id}/messages", response_model=ConversationOut)
-async def chat_messages_route(conversation_id: str, user: CurrentUser = Depends(current_user)) -> ConversationOut:
+async def chat_messages_route(conversation_id: str, request: Request,
+                              user: CurrentUser = Depends(current_user)) -> ConversationOut:
+    # Read this first: if the turn ends in between, the message shows twice for a moment instead of not at all.
+    pending = get_pool(request).pending_message(conversation_id)
     convo = await chat_history.conversation_messages(conversation_id[:40], user.id)
     if convo is None:
         raise not_found("Conversation")
-    return ConversationOut(**convo)
+    if pending is not None:  # not saved yet, but the user did send it
+        convo["messages"].append({"role": "user", "text": pending, "at": datetime.now(timezone.utc)})
+    return ConversationOut(**convo, busy=pending is not None)
+
+
+# DELETE /api/chat/{conversation_id}/messages: delete the chat. It disappears now and is erased after RETENTION_DAYS.
+@router.delete("/{conversation_id}/messages", status_code=204)
+async def delete_chat_route(conversation_id: str, request: Request,
+                            user: CurrentUser = Depends(current_user)) -> None:
+    await get_pool(request).delete(user.id, conversation_id)
 
 
 # DELETE /api/chat/{conversation_id}: end the chat for good.

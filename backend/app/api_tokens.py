@@ -6,7 +6,7 @@ import asyncpg
 from fastapi import APIRouter, Depends
 
 from app import database
-from app.auth import CurrentUser, current_user
+from app.auth import CurrentUser, require_verified_email, web_user
 from app.errors import not_found
 from app.schemas import TokenCreatedOut, TokenCreateIn, TokenOut
 from app.security import hash_token, new_api_token
@@ -52,23 +52,25 @@ async def revoke_token(user_id: UUID, token_id: str) -> None:
 
 
 # ---------- HTTP routes ----------
+# web_user: an MCP token can't make, list or revoke tokens.
 
 router = APIRouter(prefix="/me/tokens", tags=["tokens"])
 
 
 # POST /api/me/tokens
 @router.post("", response_model=TokenCreatedOut, status_code=201)
-async def create_token_route(body: TokenCreateIn, user: CurrentUser = Depends(current_user)) -> TokenCreatedOut:
+async def create_token_route(body: TokenCreateIn, user: CurrentUser = Depends(web_user)) -> TokenCreatedOut:
+    await require_verified_email(user.id)
     return await create_token(user.id, body.label)
 
 
 # GET /api/me/tokens
 @router.get("", response_model=list[TokenOut])
-async def list_tokens_route(user: CurrentUser = Depends(current_user)) -> list[TokenOut]:
+async def list_tokens_route(user: CurrentUser = Depends(web_user)) -> list[TokenOut]:
     return await list_tokens(user.id)
 
 
 # DELETE /api/me/tokens/{token_id}
 @router.delete("/{token_id}", status_code=204)
-async def revoke_token_route(token_id: str, user: CurrentUser = Depends(current_user)) -> None:
+async def revoke_token_route(token_id: str, user: CurrentUser = Depends(web_user)) -> None:
     await revoke_token(user.id, token_id)

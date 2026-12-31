@@ -3,7 +3,7 @@
 // On narrow screens the list opens as a drawer from the "History" button in the chat.
 
 import { useEffect, useState } from "react";
-import { MessageSquareText, SquarePen, X } from "lucide-react";
+import { MessageSquareText, SquarePen, Trash2, X } from "lucide-react";
 import { api, type ConversationSummary } from "./api";
 
 // "just now", "5 min ago", "3 h ago", "yesterday", "12 Dec"
@@ -23,15 +23,28 @@ interface Props {
   onClose: () => void;
   onOpen: (id: string) => void;
   onNew: () => void;
+  onDeleted: (id: string) => void;
 }
 
-export function ChatHistory({ activeId, version, open, onClose, onOpen, onNew }: Props) {
+export function ChatHistory({ activeId, version, open, onClose, onOpen, onNew, onDeleted }: Props) {
   const [chats, setChats] = useState<ConversationSummary[] | null>(null);
 
   // Load the list when the page opens and after every reply.
   useEffect(() => {
     api<ConversationSummary[]>("/chat").then(setChats).catch(() => setChats([]));
   }, [version]);
+
+  // Delete one chat, after asking. It disappears now; the server erases it after the retention period.
+  async function remove(chat: ConversationSummary) {
+    if (!confirm(`Delete the chat "${chat.title}"? You can't get it back.`)) return;
+    try {
+      await api(`/chat/${encodeURIComponent(chat.id)}/messages`, { method: "DELETE" });
+      setChats((current) => current?.filter((c) => c.id !== chat.id) ?? null);
+      onDeleted(chat.id);
+    } catch (e) {
+      alert(e instanceof Error ? e.message : "Could not delete the chat");
+    }
+  }
 
   return (
     <>
@@ -46,7 +59,7 @@ export function ChatHistory({ activeId, version, open, onClose, onOpen, onNew }:
         {chats?.length === 0 && <p className="muted small history-note">Your chats will appear here.</p>}
         <ul className="history-list">
           {chats?.map((c) => (
-            <li key={c.id}>
+            <li key={c.id} className="history-row">
               <button className={c.id === activeId ? "history-item active" : "history-item"} onClick={() => onOpen(c.id)}
                       aria-current={c.id === activeId ? "true" : undefined}>
                 <MessageSquareText size={15} aria-hidden="true" />
@@ -57,6 +70,8 @@ export function ChatHistory({ activeId, version, open, onClose, onOpen, onNew }:
                   </span>
                 </span>
               </button>
+              <button className="icon-only history-delete" onClick={() => remove(c)} aria-label={`Delete chat: ${c.title}`}
+                      title="Delete chat"><Trash2 size={15} aria-hidden="true" /></button>
             </li>
           ))}
         </ul>

@@ -57,6 +57,7 @@ h3 { font-size: 0.95rem; font-weight: 700; display: flex; align-items: center; g
 .error { color: var(--red); }
 .warning { color: var(--amber); background: var(--amber-soft); border-radius: 8px; padding: 6px 10px; margin: 6px 0; }
 .callout { margin: 0; padding: 10px 12px; border-radius: var(--radius); font-size: 0.88rem; }
+.callout.warn { background: var(--blue-50); border: 1px solid var(--border); margin-bottom: 12px; }
 .callout.danger { background: var(--red-soft); color: var(--red); border: 1px solid #fecaca; }
 
 /* ---------- buttons and form controls ---------- */
@@ -74,6 +75,7 @@ button:disabled { opacity: 0.55; cursor: default; }
 .ghost { border: 1px solid var(--control-border); background: var(--surface); }
 .ghost:hover:not(:disabled) { background: var(--blue-25); }
 .link { color: var(--blue); padding: 2px 0; font-weight: 600; }
+.link.danger { color: var(--red); }
 .link:hover { text-decoration: underline; }
 .wide { width: 100%; }
 .icon-only { padding: 8px; border-radius: 999px; color: var(--muted); }
@@ -217,6 +219,11 @@ legend { font-size: 0.84rem; font-weight: 600; color: var(--text-2); margin-bott
 }
 .history-note { margin: 4px 8px; }
 .history-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; display: grid; gap: 2px; }
+.history-row { display: flex; align-items: center; }
+.history-row .history-item { flex: 1; min-width: 0; }
+.history-delete { flex: 0 0 auto; color: var(--faint); }
+.history-delete:hover { color: var(--red); }
+.account-panel { margin-top: 16px; }
 .history-item {
   width: 100%; justify-content: flex-start; align-items: flex-start; gap: 10px; padding: 9px 10px;
   text-align: left; font-weight: 500; color: var(--text-2);
@@ -429,6 +436,7 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: var
 .dot { width: 8px; height: 8px; padding: 0; border-radius: 999px; background: var(--blue-100); }
 .dot.on { width: 22px; background: var(--blue); }
 .guide-actions { display: flex; justify-content: space-between; align-items: center; }
+.guide-actions.end { justify-content: flex-end; }
 @keyframes fade { from { opacity: 0; } }
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
 @media (prefers-reduced-motion: reduce) { .overlay, .guide { animation: none; } }

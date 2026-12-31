@@ -13,8 +13,8 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastmcp.utilities.lifespan import combine_lifespans
 
-from app import (api_tokens, auth, cart, catalog, chat, config, database, eval_token, orders, profile,
-                 google_auth, suggestions)
+from app import (account, api_tokens, auth, cart, catalog, chat, config, database, eval_token, orders, profile,
+                 email_sender, google_auth, retention, suggestions)
 from app.agent_worker import AgentPool
 from app.errors import AppError
 from app.logging_config import setup_logging, short_id
@@ -24,7 +24,7 @@ from app.order_simulator import OrderSimulator
 
 api_log = logging.getLogger("twiggy.api")
 
-ROUTERS = [auth.router, google_auth.router, profile.router, api_tokens.router, eval_token.router,
+ROUTERS = [auth.router, google_auth.router, account.router, profile.router, api_tokens.router, eval_token.router,
            catalog.router, cart.router, orders.router, suggestions.router, chat.router]
 
 
@@ -37,6 +37,7 @@ def create_app(settings: config.Settings | None = None) -> FastAPI:
 
     mcp_app = build_mcp().http_app(path="/mcp")
     simulator = OrderSimulator()
+    eraser = OrderSimulator(retention.purge, retention.PURGE_INTERVAL_SECONDS)  # the same loop, hourly
     keep_alive = KeepAlive(s.keep_alive_url or s.render_external_url, s.keep_alive_minutes)
     agent_pool = AgentPool(
         workers=s.agent_workers, queue_max=s.agent_queue_max, idle_seconds=s.agent_idle_seconds,
@@ -49,11 +50,14 @@ def create_app(settings: config.Settings | None = None) -> FastAPI:
     async def database_and_simulator(_app: FastAPI) -> AsyncIterator[None]:
         await database.connect(s.database_url)
         simulator.start()
+        eraser.start()
         keep_alive.start()
         try:
             yield
         finally:
             await keep_alive.stop()
+            await email_sender.finish_sending()
+            await eraser.stop()
             await simulator.stop()  # waits for the current tick to finish
             await database.close()
 
@@ -86,10 +90,13 @@ def create_app(settings: config.Settings | None = None) -> FastAPI:
     # Bad input (wrong types, out of range) uses the same error shape.
     @app.exception_handler(RequestValidationError)
     async def validation_error(req: Request, e: RequestValidationError) -> JSONResponse:
+        # Only where, what and which kind: the raw errors repeat the input (a password, or bytes JSON can't hold).
+        details = [{"loc": [str(x) for x in err.get("loc", [])], "msg": err.get("msg", ""), "type": err.get("type", "")}
+                   for err in e.errors()]
         fields = ", ".join(".".join(str(x) for x in err.get("loc", [])) for err in e.errors())
         api_log.info("%s %s -> 422 VALIDATION_ERROR | bad fields: %s", req.method, req.url.path, fields[:160])
         return JSONResponse({"code": "VALIDATION_ERROR", "message": "Invalid request",
-                             "details": e.errors()}, status_code=422)
+                             "details": details}, status_code=422)
 
     # GET /api/health: the database answers, plus the worker pool's numbers.
     @app.get("/api/health", tags=["health"])

@@ -3,14 +3,19 @@
 // Creating an account has two steps: the account (Google, or email + password), then the food profile
 // (diet, allergens, city) that Genie must respect. A new Google user goes straight to the profile step.
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Bike, MessageSquareText, ReceiptText, ShieldCheck, ArrowLeft } from "lucide-react";
 import { ApiError, api, setToken } from "./api";
-import { GoogleButton } from "./GoogleButton";
+import { emailLink } from "./emailLink";
+import { GoogleButton, authConfig } from "./GoogleButton";
+import { PasswordReset } from "./PasswordReset";
 import { EMPTY_PROFILE, ProfileFields, type ProfileForm } from "./ProfileFields";
 
+// What signing in returns. restored = it cancelled a pending account deletion.
+interface Session { token: string; restored: boolean }
+
 type Mode = "signin" | "signup";
-type Step = "account" | "profile";
+type Step = "account" | "profile" | "reset";
 
 const FEATURES = [
   { icon: MessageSquareText, title: "Just say what you're craving", text: "In English or Hinglish, typed or spoken." },
@@ -24,9 +29,13 @@ function profileBody(profile: ProfileForm) {
   return { ...profile, address_text: profile.address_text || null };
 }
 
-export function AuthPage({ onSignedIn }: { onSignedIn: () => void }) {
+export function AuthPage({ onSignedIn, notice: firstNotice }: { onSignedIn: (restored: boolean) => void; notice?: string }) {
   const [mode, setMode] = useState<Mode>("signin");
-  const [step, setStep] = useState<Step>("account");
+  const [step, setStep] = useState<Step>(emailLink?.kind === "reset" ? "reset" : "account");
+  const [resetToken, setResetToken] = useState(emailLink?.kind === "reset" ? emailLink.token : null);
+  const [resetOn, setResetOn] = useState(false);   // the server can send the "forgot password" email
+  const [notice, setNotice] = useState(
+    firstNotice || (emailLink?.kind === "verify" ? "Sign in to confirm your email address." : ""));
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [profile, setProfile] = useState<ProfileForm>(EMPTY_PROFILE);
@@ -35,10 +44,12 @@ export function AuthPage({ onSignedIn }: { onSignedIn: () => void }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
+  useEffect(() => { authConfig().then((c) => setResetOn(c.password_reset)); }, []);
+
   // Keep the token and enter the app.
-  function finish(token: string) {
-    setToken(token);
-    onSignedIn();
+  function finish(session: Session) {
+    setToken(session.token);
+    onSignedIn(session.restored);
   }
 
   // Run one request with the busy flag and a readable error.
@@ -58,8 +69,8 @@ export function AuthPage({ onSignedIn }: { onSignedIn: () => void }) {
   function onGoogle(credential: string) {
     setError("");
     setBusy(true);
-    api<{ token: string }>("/auth/google", { method: "POST", body: { credential } })
-      .then((r) => finish(r.token))
+    api<Session>("/auth/google", { method: "POST", body: { credential } })
+      .then((r) => finish(r))
       .catch((e) => {
         if (e instanceof ApiError && e.code === "PROFILE_REQUIRED") {
           const name = typeof e.details?.name === "string" ? e.details.name : "";
@@ -82,8 +93,8 @@ export function AuthPage({ onSignedIn }: { onSignedIn: () => void }) {
       return;
     }
     attempt(async () => {
-      const r = await api<{ token: string }>("/auth/login", { method: "POST", body: { email, password } });
-      finish(r.token);
+      const r = await api<Session>("/auth/login", { method: "POST", body: { email, password } });
+      finish(r);
     });
   }
 
@@ -92,11 +103,11 @@ export function AuthPage({ onSignedIn }: { onSignedIn: () => void }) {
     event.preventDefault();
     attempt(async () => {
       const r = googleCredential
-        ? await api<{ token: string }>("/auth/google", {
+        ? await api<Session>("/auth/google", {
             method: "POST", body: { credential: googleCredential, profile: profileBody(profile) } })
-        : await api<{ token: string }>("/auth/signup", {
+        : await api<Session>("/auth/signup", {
             method: "POST", body: { email, password, ...profileBody(profile) } });
-      finish(r.token);
+      finish(r);
     });
   }
 
@@ -130,11 +141,16 @@ export function AuthPage({ onSignedIn }: { onSignedIn: () => void }) {
 
       <section className="auth-panel">
         <div className="brand auth-panel-brand"><span className="brand-mark">T</span> Twiggy <span className="muted">Genie</span></div>
-        {step === "account" ? (
+        {step === "reset" ? (
+          <PasswordReset token={resetToken} onBack={(message) => {
+            setResetToken(null); setStep("account"); setMode("signin"); setNotice(message ?? "");
+          }} />
+        ) : step === "account" ? (
           <div className="auth-card">
             <h2>{mode === "signin" ? "Welcome back" : "Create your account"}</h2>
             <p className="muted">{mode === "signin" ? "Sign in to keep ordering with Genie."
                                                    : "It takes a minute. Then tell Genie what you'd like."}</p>
+            {notice && <p className="callout" role="status">{notice}</p>}
 
             {googleOn && (
               <>
@@ -157,6 +173,9 @@ export function AuthPage({ onSignedIn }: { onSignedIn: () => void }) {
                        onChange={(e) => setPassword(e.target.value)} placeholder={mode === "signup" ? "At least 8 characters" : ""}
                        autoComplete={mode === "signin" ? "current-password" : "new-password"} />
               </label>
+              {mode === "signin" && resetOn && (
+                <button type="button" className="link small" onClick={() => setStep("reset")}>Forgot password?</button>
+              )}
               {error && <p className="callout danger" role="alert">{error}</p>}
               <button className="primary wide" disabled={busy}>
                 {busy ? "Please wait…" : mode === "signin" ? "Sign in" : "Continue"}

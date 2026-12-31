@@ -14,3 +14,6 @@ data_raw/
 backups/
 LEARNING.md
 .claude/
+
+# Browser cookie exports hold live logins: never commit them
+*cookies*.txt
