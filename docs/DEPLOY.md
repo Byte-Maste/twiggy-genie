@@ -90,11 +90,23 @@ password, sessions and MCP tokens if the address was never confirmed, because so
 ### Email (optional): confirm the address, reset the password
 
 On your laptop, Mailpit catches the emails (see above). It delivers nothing, so the live app needs a real provider.
-Any SMTP provider works. Without one the app still runs, but nobody can reset a forgotten password.
-1. Create an account with an email provider and verify your sender domain or address there.
-2. Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD` and `EMAIL_FROM`.
-   **On Render's free plan, ports 25, 465 and 587 are blocked** (paid plans block only 25). Pick a provider that also
-   listens on another port, such as 2525.
+The steps below use Amazon SES; any other SMTP provider works too. Without one the app still runs, but nobody can
+reset a forgotten password.
+1. In the [SES console](https://console.aws.amazon.com/ses/), pick a region (e.g. Mumbai, `ap-south-1`) and use it for
+   every step:
+   - **Identities → Create identity → Domain:** enter a domain you own and add the DNS records SES shows. An
+     `onrender.com` address can't be used. For a first test, a single verified email address is enough.
+   - **Account dashboard → Request production access**, type *Transactional*. Until AWS approves it, SES only sends to
+     addresses you verified, at most 200 a day.
+   - **SMTP settings → Create SMTP credentials.** These aren't your AWS access keys, and they're shown only once.
+2. Set these on the server:
+
+   | Variable | Value |
+   |---|---|
+   | `SMTP_HOST` | `email-smtp.<region>.amazonaws.com` |
+   | `SMTP_PORT` | `2587`. **Render's free plan blocks 25, 465 and 587** (paid plans block only 25) |
+   | `SMTP_USERNAME`, `SMTP_PASSWORD` | the SMTP credentials |
+   | `EMAIL_FROM` | e.g. `Twiggy Genie <genie@your-domain.example>`, on the verified domain |
 3. Links in emails point to `PUBLIC_URL`. On Render you can leave it out; on your own server set it, e.g.
    `https://twiggy.example.com`.
 4. Test it: press **Forgot password?** on the sign-in page. The log says `email sent to …` or `email to … FAILED`.

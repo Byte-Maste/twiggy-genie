@@ -9,6 +9,7 @@ import { AuthPage } from "./AuthPage";
 import { ChatPage, saveConversation } from "./ChatPage";
 import { emailLink } from "./emailLink";
 import { GuideTour, guideSeen } from "./GuideTour";
+import { NoEmailNotice } from "./NoEmailNotice";
 import { OrdersPage } from "./OrdersPage";
 import { ProfilePage } from "./ProfilePage";
 import { TokensPage } from "./TokensPage";
@@ -158,6 +159,7 @@ export function App() {
       </main>
 
       {guideOpen && profile && <GuideTour name={profile.name} onClose={() => setGuideOpen(false)} />}
+      {!guideOpen && profile && account && <NoEmailNotice account={account} />}
     </div>
   );
 }
