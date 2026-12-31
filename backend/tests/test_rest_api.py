@@ -75,12 +75,12 @@ def test_signup_login_logout_revokes_session(live):
 
 
 def test_revoked_api_token_stops_working(live):
-    token = live.user()
-    with live.client(token) as c:
-        t2 = c.post("/api/me/tokens", json={"label": "laptop"}).json()
+    with live.client(live.web(live.user())) as web:
+        t2 = web.post("/api/me/tokens", json={"label": "laptop"}).json()
+        with live.client(t2["token"]) as c:
+            assert c.get("/api/cart").status_code == 200
+        assert web.delete(f"/api/me/tokens/{t2['id']}").status_code == 204
     with live.client(t2["token"]) as c:
-        assert c.get("/api/cart").status_code == 200
-        assert c.delete(f"/api/me/tokens/{t2['id']}").status_code == 204
         assert c.get("/api/cart").status_code == 401
 
 
@@ -237,7 +237,8 @@ def test_address_change_after_preview_needs_new_preview(live):
         cnf = c.post("/api/orders/preview").json()["confirmation_id"]
         p = c.get("/api/me/profile").json()
         p["address_text"] = "221B Baker Street"
-        c.put("/api/me/profile", json=p)
+        with live.client(live.web(token)) as w:
+            assert w.put("/api/me/profile", json=p).status_code == 200
         assert c.post("/api/orders", json={"confirmation_id": cnf}).json()["code"] == "CART_CHANGED_REPREVIEW"
 
 
@@ -260,7 +261,8 @@ def test_profile_change_to_allergen_blocks_place(live):
         cnf = c.post("/api/orders/preview").json()["confirmation_id"]
         p = c.get("/api/me/profile").json()
         p["allergens"] = ["peanut"]
-        c.put("/api/me/profile", json=p)
+        with live.client(live.web(token)) as w:
+            assert w.put("/api/me/profile", json=p).status_code == 200
         assert c.post("/api/orders", json={"confirmation_id": cnf}).json()["code"] == "POLICY_VIOLATION"
 
 
@@ -294,7 +296,8 @@ def test_above_2000_needs_second_confirmation(live):
         c.post("/api/cart/items", json={"dish_id": dish, "qty": qty})
         p = c.post("/api/orders/preview").json()
         assert p["total"] > 2000 and p["requires_high_value_confirmation"] is True
-        r = c.post("/api/orders", json={"confirmation_id": p["confirmation_id"]})
+        # Acknowledging on the very first call doesn't count: the server has to ask first.
+        r = c.post("/api/orders", json={"confirmation_id": p["confirmation_id"], "acknowledge_high_value": True})
         assert r.status_code == 409 and r.json()["code"] == "HIGH_VALUE_CONFIRMATION_REQUIRED"
         r = c.post("/api/orders", json={"confirmation_id": p["confirmation_id"], "acknowledge_high_value": True})
         assert r.status_code == 201

@@ -14,7 +14,7 @@ from app.config import settings
 from app.delivery_time import eta_minutes, haversine_km, travel_minutes
 from app.errors import not_found
 from app.opening_hours import is_open_now, next_opening, now_ist
-from app.profile import get_profile
+from app.profile import get_profile, with_avoided
 from app.schemas import (
     DishSummary, Menu, MenuDish, ProfileOut, RestaurantInfo, RestaurantSummary, SearchResult, UntrustedText,
 )
@@ -78,6 +78,7 @@ class SearchFilters:
     dish_query: str | None = None
     min_spice: int | None = None
     max_spice: int | None = None
+    avoid_allergens: list[str] | None = None   # on top of the profile's allergens
     limit: int = 10
 
 
@@ -223,7 +224,7 @@ def summarize(r: Restaurant, st: RestaurantStatus, matches: list[tuple[Dish, int
         matching_dishes_count=len(matches),
         top_matches=[
             DishSummary(id=d.id, name=d.name, price=d.price, veg_type=d.veg_type,
-                        spice_level=d.spice_level, eta_minutes=eta)
+                        spice_level=d.spice_level, allergens=d.allergens, eta_minutes=eta)
             for d, eta in matches[:TOP_MATCHES]
         ],
         description=describe(r),
@@ -232,7 +233,7 @@ def summarize(r: Restaurant, st: RestaurantStatus, matches: list[tuple[Dish, int
 
 # Search the user's city with the filters. Best matches first.
 async def search(user_id: UUID, f: SearchFilters) -> SearchResult:
-    profile = await get_profile(user_id)
+    profile = with_avoided(await get_profile(user_id), f.avoid_allergens)
     when = now_ist()
     scored: list[tuple[float, RestaurantSummary]] = []
 
@@ -260,8 +261,8 @@ async def search(user_id: UUID, f: SearchFilters) -> SearchResult:
 
 
 # The full menu. Every dish says whether this user may order it, and if not, why.
-async def get_menu(user_id: UUID, restaurant_id: str) -> Menu:
-    profile = await get_profile(user_id)
+async def get_menu(user_id: UUID, restaurant_id: str, avoid_allergens: list[str] | None = None) -> Menu:
+    profile = with_avoided(await get_profile(user_id), avoid_allergens)
     r = await load_restaurant(restaurant_id)
     st = status_for(r, profile)
 
@@ -303,13 +304,14 @@ async def search_route(
     dish: str | None = Query(default=None, max_length=100),
     min_spice: int | None = Query(default=None, ge=0, le=5),
     max_spice: int | None = Query(default=None, ge=0, le=5),
+    avoid: list[str] | None = Query(default=None, max_length=20),
     limit: int = Query(default=10, ge=1, le=50),
     user: CurrentUser = Depends(current_user),
 ) -> SearchResult:
     return await search(user.id, SearchFilters(
         query=q, cuisine=cuisine, veg_only=veg, max_price=max_price, min_rating=min_rating,
         max_eta_minutes=max_eta, open_now=open_now, dish_query=dish, min_spice=min_spice,
-        max_spice=max_spice, limit=limit,
+        max_spice=max_spice, avoid_allergens=avoid, limit=limit,
     ))
 
 

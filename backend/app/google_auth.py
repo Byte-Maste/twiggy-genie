@@ -2,6 +2,7 @@
 # We check its signature against Google's public keys, that it was made for OUR client id, that it hasn't
 # expired and that the email is verified. Then:
 #   - a known Google account, or an existing account with the same email, signs in (and gets linked);
+#     if that email was never confirmed, linking removes the old password, sessions and MCP tokens;
 #   - a new person needs a food profile first (diet, allergens, city): we answer PROFILE_REQUIRED and the web
 #     app sends the same token again with the profile.
 # Only the client id is needed (no client secret): we never call Google APIs on the user's behalf.
@@ -14,8 +15,8 @@ import asyncpg
 import jwt
 from fastapi import APIRouter, Request
 
-from app import database, rate_limit
-from app.auth import client_ip, create_user, new_session
+from app import database, email_sender, rate_limit
+from app.auth import client_ip, create_user, end_all_access, new_session
 from app.config import settings
 from app.errors import AppError
 from app.logging_config import mask_email, short_id
@@ -67,10 +68,22 @@ async def verify_google_token(credential: str) -> GoogleIdentity:
 # The existing account for this Google identity: by Google id first, then by email (to link it).
 async def find_account(conn: asyncpg.Connection, who: GoogleIdentity) -> asyncpg.Record | None:
     return await conn.fetchrow(
-        """SELECT id, google_sub FROM users WHERE google_sub = $1 OR email = $2
+        """SELECT id, google_sub, email_verified_at FROM users WHERE google_sub = $1 OR email = $2
            ORDER BY (google_sub = $1) DESC NULLS LAST LIMIT 1 FOR UPDATE""",
         who.sub, who.email,
     )
+
+
+# Link a Google identity to an existing password account. If the address was confirmed, the password is the same
+# person's and stays. If not, somebody else may have registered it first: only the person Google verified keeps access.
+async def link_google(conn: asyncpg.Connection, user_id, sub: str, was_verified: bool) -> None:
+    await conn.execute("UPDATE users SET google_sub = $1, email_verified_at = COALESCE(email_verified_at, now()) "
+                       "WHERE id = $2", sub, user_id)
+    if not was_verified:
+        await conn.execute("UPDATE users SET password_hash = NULL WHERE id = $1", user_id)
+        await end_all_access(conn, user_id)
+    log.info("user=%s linked their Google account%s", short_id(user_id),
+             "" if was_verified else "; unconfirmed password, sessions and tokens removed")
 
 
 # Sign in with Google, creating the account (with its food profile) the first time.
@@ -80,8 +93,7 @@ async def google_sign_in(credential: str, profile: ProfileIn | None) -> SessionO
         row = await find_account(conn, who)
         if row is not None:
             if row["google_sub"] is None:
-                await conn.execute("UPDATE users SET google_sub = $1 WHERE id = $2", who.sub, row["id"])
-                log.info("user=%s linked their Google account", short_id(row["id"]))
+                await link_google(conn, row["id"], who.sub, row["email_verified_at"] is not None)
             elif row["google_sub"] != who.sub:
                 raise AppError("EMAIL_TAKEN", "This email is linked to a different Google account", 409)
             log.info("user=%s signed in with Google", short_id(row["id"]))
@@ -93,7 +105,7 @@ async def google_sign_in(credential: str, profile: ProfileIn | None) -> SessionO
                            details={"email": who.email, "name": who.name})
         if not profile.name:
             profile = profile.model_copy(update={"name": who.name[:100]})
-        user_id = await create_user(conn, who.email, None, profile, google_sub=who.sub)
+        user_id = await create_user(conn, who.email, None, profile, google_sub=who.sub, verified=True)
         return await new_session(conn, user_id)
 
 
@@ -105,7 +117,8 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 # GET /api/auth/config: what the sign-in page needs (the public Google client id, or null when it's off).
 @router.get("/config", response_model=AuthConfigOut)
 async def auth_config_route() -> AuthConfigOut:
-    return AuthConfigOut(google_client_id=settings().google_client_id or None)
+    return AuthConfigOut(google_client_id=settings().google_client_id or None,
+                         password_reset=email_sender.email_enabled())
 
 
 # POST /api/auth/google: sign in (or finish signing up) with a Google ID token.

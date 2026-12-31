@@ -98,6 +98,7 @@ export interface DishSummary {
   price: number;
   veg_type: string;
   spice_level: number;
+  allergens: string[];
   eta_minutes: number;
 }
 
@@ -161,7 +162,18 @@ export interface ChatMessageOut {
 export interface ConversationOut {
   id: string;
   ended: boolean;
+  busy: boolean;   // Genie is still answering the last message
   messages: ChatMessageOut[];
+}
+
+// The account itself (GET /api/me/account).
+export interface Account {
+  email: string;
+  email_verified: boolean;
+  has_password: boolean;
+  email_enabled: boolean;           // the server can send emails
+  verification_required: boolean;
+  retention_days: number;           // a deleted account is erased after this many days
 }
 
 export interface ApiToken {
@@ -213,6 +225,15 @@ export function authHeaders(): Record<string, string> {
   };
 }
 
+// What to do when the server says our login is no longer valid (App sets this: back to the sign-in page).
+let onSessionExpired: (() => void) | null = null;
+export function setSessionExpiredHandler(handler: (() => void) | null): void {
+  onSessionExpired = handler;
+}
+export function sessionExpired(): void {
+  if (getToken() !== null) onSessionExpired?.();
+}
+
 // Call the API. Errors come back as ApiError with the server's code and message.
 export async function api<T>(path: string, options: { method?: string; body?: unknown } = {}): Promise<T> {
   const response = await fetch(`/api${path}`, {
@@ -224,6 +245,7 @@ export async function api<T>(path: string, options: { method?: string; body?: un
 
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
+    if (response.status === 401 && !path.startsWith("/auth/")) sessionExpired();
     throw new ApiError(data.code ?? "ERROR", data.message ?? response.statusText, response.status, data.details ?? null);
   }
   return data as T;

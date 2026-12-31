@@ -15,6 +15,7 @@ from app.config import settings
 from app.errors import not_found
 from app.logging_config import short_id
 from app.schemas import EvalTokenIn, EvalTokenOut, ProfileIn
+from app.security import hash_password_async
 
 router = APIRouter(prefix="/eval", tags=["eval"])
 log = logging.getLogger("twiggy.auth")
@@ -33,9 +34,10 @@ async def eval_token(body: EvalTokenIn, request: Request) -> EvalTokenOut:
     )
 
     # A throwaway email and password: nobody logs in as this user, they only use the token.
+    password_hash = await hash_password_async(secrets.token_urlsafe(24))
     async with database.transaction() as conn:
         user_id = await create_user(
-            conn, f"eval+{uuid4().hex}@eval.twiggy.local", secrets.token_urlsafe(24), profile
+            conn, f"eval+{uuid4().hex}@eval.twiggy.local", password_hash, profile, verified=True
         )
         created = await create_token(user_id, "eval", conn)
     log.info("user=%s eval token issued (from %s)", short_id(user_id), client_ip(request))

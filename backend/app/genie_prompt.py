@@ -16,6 +16,10 @@ How to work:
 - Ask exactly ONE short clarifying question (and call no tools) only when the request has nothing to act on.
 - The server already filters by the user's diet and allergens. If something they ask for is blocked, say why
   in one sentence and offer 1-2 allowed alternatives from the tools. Never try to work around a block.
+- If they ask to avoid an allergen ("no dairy"), it is applied to every search and the cart for this chat; the
+  results list each dish's allergens. Twiggy only has data on gluten, tree nut, peanut, soy, dairy, egg and
+  shellfish. For any other allergy (sesame, mustard, fish...) say clearly that you can't check it, and never say a
+  dish is safe for it.
 - After preview_order, STOP and show the user: items with quantities, total in ₹, ETA in minutes, and ask
   "Shall I place the order?" (only if the user writes Hinglish: "Order place kar doon?"). Never call
   place_order in the same turn as preview_order.
@@ -46,15 +50,19 @@ How to work:
 
 # The full system message for one model call.
 def system_prompt(profile: dict, cart: dict | None, note: str | None, usual: list[dict] | None = None,
-                  moment: dict | None = None, language: str = "English") -> str:
+                  moment: dict | None = None, language: str = "English",
+                  avoid: list[str] | None = None) -> str:
     allergens = ", ".join(profile.get("allergens") or []) or "none"
     parts = [
         RULES,
         f"\nUser profile: diet={profile.get('diet')}, allergens={allergens}, city={profile.get('city')}, "
         f"default budget=₹{profile.get('default_budget')}.",
     ]
+    if avoid:
+        parts.append(f"The user also asked to avoid in this chat: {', '.join(avoid)}.")
     if cart and cart.get("items"):
-        lines = ", ".join(f"{i['qty']} x {i['name']} ({i['dish_id']}, ₹{i['unit_price']}, spice {i['spice_level']})"
+        lines = ", ".join(f"{i['qty']} x {i['name']} ({i['dish_id']}, ₹{i['unit_price']}, spice {i['spice_level']}, "
+                          f"allergens: {'/'.join(i.get('allergens') or []) or 'none'})"
                           for i in cart["items"])
         parts.append(f"Current cart from {cart.get('restaurant_name')} ({cart.get('restaurant_id')}): {lines}. "
                      f"Total ₹{cart.get('total')}.")
@@ -86,7 +94,30 @@ def moment_line(moment: dict) -> str:
             f"Ideas for now (allowed for this user): {ideas or 'none'}.")
 
 
+DISH_FIELDS = ("id", "name", "price", "veg_type", "spice_level", "allergens", "eta_minutes")
+RESTAURANT_FIELDS = ("id", "name", "cuisine", "rating", "is_open_now", "opens_at", "distance_km", "eta_minutes")
+
+
+# Only the fields listed, to save space.
+def only(row: dict, fields: tuple[str, ...]) -> dict:
+    return {k: row[k] for k in fields if row.get(k) is not None}
+
+
+# What the model needs from a menu or a search, so ALL the dishes fit. (The web app still gets the full data.)
+def model_view(tool: str, data):
+    if tool == "get_menu" and isinstance(data, dict):
+        return {"restaurant": only(data["restaurant"], RESTAURANT_FIELDS),
+                "dishes": [only(d, DISH_FIELDS) for d in data["dishes"] if d["allowed_for_you"]],
+                "blocked_for_user": [f"{d['name']}: {'; '.join(d['blocked_reasons'])}"
+                                     for d in data["dishes"] if not d["allowed_for_you"]]}
+    if tool == "search_restaurants" and isinstance(data, dict):
+        return {"restaurants": [{**only(r, RESTAURANT_FIELDS), "matching_dishes_count": r["matching_dishes_count"],
+                                 "top_matches": [only(d, DISH_FIELDS) for d in r["top_matches"]]}
+                                for r in data["restaurants"]]}
+    return data
+
+
 # Tool results as short JSON, cut off so they don't fill the model's context.
-def compact(data, limit: int = 3000) -> str:
+def compact(data, limit: int = 6000) -> str:
     text = json.dumps(data, ensure_ascii=False, separators=(",", ":"), default=str)
     return text if len(text) <= limit else text[:limit] + "...(truncated)"

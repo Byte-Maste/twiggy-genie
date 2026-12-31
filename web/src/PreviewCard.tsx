@@ -25,7 +25,12 @@ export function PreviewCard({ preview, state, busy, onConfirm, onChange }: Props
           <li key={item.dish_id}>
             <span className="line-with-photo">
               <FoodPhoto src={dishPhoto(item.name)} label={item.name} className="thumb" />
-              {item.qty} × {item.name}
+              <span>
+                {item.qty} × {item.name}
+                {item.allergens.length > 0 && (
+                  <span className="muted small"> · contains {item.allergens.join(", ").replaceAll("_", " ")}</span>
+                )}
+              </span>
             </span>
             <span>₹{item.line_total}</span>
           </li>

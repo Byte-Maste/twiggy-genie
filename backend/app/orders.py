@@ -11,17 +11,17 @@ from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 import asyncpg
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query
 from sse_starlette.sse import EventSourceResponse
 
 from app import database, order_events
-from app.auth import CurrentUser, authenticate, bearer_token, current_user
+from app.auth import CurrentUser, current_user, require_verified_email
 from app.cart import CartState, Evaluation, cart_hash, cart_lines, evaluate, load_state, raise_for_violations
 from app.catalog import dish_violations, load_dish, load_restaurant, status_for
 from app.config import settings
-from app.errors import AppError, not_found, unauthorized
+from app.errors import AppError, not_found
 from app.logging_config import short_id
-from app.profile import get_profile
+from app.profile import get_profile, with_avoided
 from app.safety_rules import HIGH_VALUE_THRESHOLD
 from app.schemas import (
     CartLine, OrderEvent, OrderHistory, OrderOut, PlaceOrderIn, Preview, ProfileOut, RecentOrder, Tracking, UsualDish,
@@ -75,10 +75,10 @@ def preview_message(ev: Evaluation, profile: ProfileOut) -> str:
     return message
 
 
-# Check the cart and hand out a single-use confirmation id.
-async def preview(user_id: UUID) -> Preview:
+# Check the cart (also against any allergens to avoid just now) and hand out a single-use confirmation id.
+async def preview(user_id: UUID, avoid_allergens: list[str] | None = None) -> Preview:
     async with database.transaction() as conn:
-        profile = await get_profile(user_id, conn)
+        profile = with_avoided(await get_profile(user_id, conn), avoid_allergens)
         state = await load_state(conn, user_id)
         if not state.lines or state.restaurant is None:
             raise AppError("CART_EMPTY", "The cart is empty. Add dishes before previewing.", 409)
@@ -130,8 +130,7 @@ async def claim_confirmation(conn: asyncpg.Connection, user_id: UUID, confirmati
 
 
 # The cart must be exactly what the user saw, and still pass the safety rules now.
-def check_cart_still_matches(p: asyncpg.Record, state: CartState, profile: ProfileOut,
-                             acknowledge_high_value: bool) -> None:
+def check_cart_still_matches(p: asyncpg.Record, state: CartState, profile: ProfileOut) -> None:
     if not state.lines or cart_hash(state, profile) != p["cart_hash"]:
         log.warning("user=%s place_order REJECTED: cart or address changed after the preview", short_id(p["user_id"]))
         raise AppError("CART_CHANGED_REPREVIEW",
@@ -139,12 +138,23 @@ def check_cart_still_matches(p: asyncpg.Record, state: CartState, profile: Profi
                        "and confirm with the user.", 409)
     ev = evaluate(state, profile)  # the profile or the opening status may have changed since
     raise_for_violations(ev.verdict.violations, ev.status)
-    if p["high_value"] and not acknowledge_high_value:
-        raise AppError(
-            "HIGH_VALUE_CONFIRMATION_REQUIRED",
-            f"The total ₹{p['total']} is above ₹{HIGH_VALUE_THRESHOLD}. Ask the user to confirm again, "
-            f"then call place_order with acknowledge_high_value=true.", 409,
-        )
+
+
+# Above ₹2,000: must the user still be asked a second time? Yes, until place_order has said so once for this preview
+# (that's remembered here) AND the caller then acknowledges it. Acknowledging on the first call doesn't count.
+async def needs_second_yes(conn: asyncpg.Connection, p: asyncpg.Record, acknowledge_high_value: bool) -> bool:
+    if not p["high_value"] or (acknowledge_high_value and p["high_value_asked_at"] is not None):
+        return False
+    await conn.execute(
+        "UPDATE order_previews SET high_value_asked_at = COALESCE(high_value_asked_at, now()) WHERE id = $1", p["id"])
+    return True
+
+
+# The user said no (or didn't answer) when asked directly: this confirmation id must not work any more.
+async def void_confirmation(user_id: UUID, confirmation_id: str) -> None:
+    await database.pool().execute(
+        "UPDATE order_previews SET expires_at = now() WHERE id = $1 AND user_id = $2 AND used_at IS NULL",
+        confirmation_id, user_id)
 
 
 # Create the order from the snapshot, use up the confirmation, and empty the cart.
@@ -169,17 +179,27 @@ async def create_order(conn: asyncpg.Connection, user_id: UUID, confirmation_id:
 
 # Place the order: claim the confirmation, check the cart, create the order. All in one transaction.
 async def place(user_id: UUID, confirmation_id: str, acknowledge_high_value: bool = False) -> OrderOut:
+    await require_verified_email(user_id)
     try:
         async with database.transaction() as conn:
             p = await claim_confirmation(conn, user_id, confirmation_id)
             profile = await get_profile(user_id, conn)
             state = await load_state(conn, user_id)
-            check_cart_still_matches(p, state, profile, acknowledge_high_value)
+            check_cart_still_matches(p, state, profile)
             snap = p["snapshot"]
-            row = await create_order(conn, user_id, confirmation_id, snap, state.cart_id)
+            ask_again = await needs_second_yes(conn, p, acknowledge_high_value)
+            if not ask_again:
+                row = await create_order(conn, user_id, confirmation_id, snap, state.cart_id)
     except asyncpg.UniqueViolationError:  # backstop: orders.preview_id is UNIQUE in the schema
         log.warning("user=%s place_order REJECTED: confirmation id used by a parallel request", short_id(user_id))
         raise AppError("CONFIRMATION_USED", "This confirmation_id was already used.", 409) from None
+
+    if ask_again:  # raised after the commit, so "asked" is remembered
+        raise AppError(
+            "HIGH_VALUE_CONFIRMATION_REQUIRED",
+            f"The total ₹{p['total']} is above ₹{HIGH_VALUE_THRESHOLD}. Ask the user to confirm again, "
+            f"then call place_order with acknowledge_high_value=true.", 409,
+        )
 
     log.info("user=%s ORDER PLACED order=%s restaurant=%s total=₹%d items=%d", short_id(user_id),
              str(row["id"])[:8], snap["restaurant_id"], snap["total"], len(snap["items"]))
@@ -352,18 +372,18 @@ async def cancel_route(order_id: str, user: CurrentUser = Depends(current_user))
     return await cancel(user.id, order_id)
 
 
-# Live status over SSE. A browser's EventSource can't send headers, so ?token= is also accepted here.
+# Live status over SSE. The token comes in the Authorization header like everywhere else, never in the URL
+# (URLs end up in access logs).
 @router.get("/{order_id}/events")
-async def events_route(order_id: str, request: Request, token: str | None = Query(default=None)):
-    user = await authenticate(bearer_token(request) or token)
-    if user is None:
-        raise unauthorized()
-    current = await track(user.id, order_id)  # also checks the order belongs to this user
+async def events_route(order_id: str, user: CurrentUser = Depends(current_user)):
+    order = await track(user.id, order_id)  # also checks the order belongs to this user
 
     # Send the current status first, then each change, until it's delivered or cancelled.
     async def stream():
-        queue = order_events.subscribe(current.order_id)
+        queue = order_events.subscribe(order.order_id)
         try:
+            # Read the status after subscribing, so a change in between can't be missed.
+            current = await track(user.id, order.order_id)
             yield {"event": "status", "data": json.dumps({"status": current.status})}
             if current.status in FINISHED:
                 return
@@ -377,6 +397,6 @@ async def events_route(order_id: str, request: Request, token: str | None = Quer
                 if event.get("status") in FINISHED:
                     return
         finally:
-            order_events.unsubscribe(current.order_id, queue)
+            order_events.unsubscribe(order.order_id, queue)
 
     return EventSourceResponse(stream())

@@ -32,13 +32,17 @@ function loadGoogleScript(): Promise<void> {
   return scriptPromise;
 }
 
-// The public client id, asked once. null = Google sign-in is off on this server.
-let clientIdPromise: Promise<string | null> | null = null;
+// What the server offers on the sign-in page, asked once.
+interface AuthConfig { google_client_id: string | null; password_reset: boolean }
+let configPromise: Promise<AuthConfig> | null = null;
+export function authConfig(): Promise<AuthConfig> {
+  configPromise ??= api<AuthConfig>("/auth/config").catch(() => ({ google_client_id: null, password_reset: false }));
+  return configPromise;
+}
+
+// The public client id. null = Google sign-in is off on this server.
 export function googleClientId(): Promise<string | null> {
-  clientIdPromise ??= api<{ google_client_id: string | null }>("/auth/config")
-    .then((c) => c.google_client_id)
-    .catch(() => null);
-  return clientIdPromise;
+  return authConfig().then((c) => c.google_client_id);
 }
 
 interface Props {

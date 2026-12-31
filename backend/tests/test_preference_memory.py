@@ -58,7 +58,8 @@ def test_usual_is_rechecked_against_todays_rules(live):
     with live.client(token) as c:
         p = c.get("/api/me/profile").json()
         p["diet"] = "jain"
-        assert c.put("/api/me/profile", json=p).status_code == 200
+    with live.client(live.web(token)) as w:
+        assert w.put("/api/me/profile", json=p).status_code == 200
     u = history(live, token)["usual"][0]
     assert u["dish_id"] == "D0001" and u["allowed_for_you"] is False
     assert any("Jain" in r for r in u["blocked_reasons"])

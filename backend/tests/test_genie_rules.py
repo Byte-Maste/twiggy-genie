@@ -13,6 +13,9 @@ PREVIEW = {"confirmation_id": "cnf_a", "total": 343, "requires_high_value_confir
     ("yes", True), ("Yes please", True), ("ok go ahead", True), ("haan", True), ("haan ji, order kar do", True),
     ("confirm", True), ("no", False), ("yes but make it two", False), ("wait", False),
     ("what's the ETA?", False), ("yes, don't place it yet", False),
+    ("ok not now", False), ("ok never mind", False), ("ok later", False), ("sure, is it spicy?", False),
+    ("ok what about pizza", False), ("ok show me something else", False), ("ok don\u2019t place it", False),
+    ("yes, I\u2019m sure, please place it", True), ("yes, place the order", True), ("Yes!", True), ("", False),
 ])
 def test_affirmative(text, yes):
     assert is_affirmative(text) is yes
@@ -128,7 +131,7 @@ def test_reply_cannot_claim_an_order_that_was_not_placed(reply, flagged):
 @pytest.mark.parametrize("text,yes", [
     ("chalega", True), ("pakka", True), ("haan bhai, order karo", True), ("kar do na", True),
     ("haan ghar par bhej do", True), ("haan lekin do kar do", False), ("ruko", False), ("mat karo", False),
-    ("nahi abhi nahi", False),
+    ("nahi abhi nahi", False), ("haan rehne do", False), ("haan pakka, place kar do", True),
 ])
 def test_affirmative_hinglish(text, yes):
     assert is_affirmative(text) is yes
@@ -159,7 +162,9 @@ def test_search_args_hinglish_spice():
     ("what is the capital of France", True), ("write me a poem", True),
     ("biryani under 300", False), ("order in 30 minutes", False), ("how long will it take?", False),
     ("what did I order last time", False), ("rate should be above 1000", False), ("thanks!", False),
-    ("something nice", False),
+    ("something nice", False), ("biryani for 200-300 rupees", False), ("dinner around 7-8 pm", False),
+    ("2-3 veg starters", False), ("is it gluten free?", False), ("what are the ingredients?", False),
+    ("what is in it?", False), ("300 - 200", True),
 ])
 def test_off_topic(text, off):
     from app.ask_or_act import is_off_topic
@@ -205,3 +210,45 @@ def test_reply_language(text, current, expected):
 ])
 def test_browsing_is_acted_on(text):
     assert clarification_note(text, cart_empty=True, has_history=False) is None
+
+
+# "Not too spicy" must never turn into a search for very spicy food, and "spicy chicken" still looks for chicken.
+@pytest.mark.parametrize("text", ["biryani, not too spicy", "I don\u2019t want spicy food", "nothing spicy please"])
+def test_not_spicy_searches_for_mild(text):
+    from app.genie_agent import normalize_search_args
+    out = normalize_search_args({"dish_query": "biryani", "min_spice": 4}, text)
+    assert out == {"dish_query": "biryani", "max_spice": 2, "limit": 5}
+
+
+def test_spicy_dish_keeps_the_dish():
+    from app.genie_agent import normalize_search_args
+    assert normalize_search_args({"dish_query": "spicy chicken"}, "spicy chicken, no onion") == \
+        {"dish_query": "chicken", "min_spice": 4, "limit": 5}
+
+
+# Asked "where is my order?", Genie may say it was placed; with a preview waiting for a yes, it may not.
+def test_a_tracked_order_may_be_called_placed():
+    from app.genie_agent import TraceStep
+    session = offline_session()
+    reply = "Your order was placed at 1:05 pm and is being prepared."
+    tracked = [TraceStep("track_order", {}, True, "", 1)]
+    assert session.ensure_honest_reply(reply, tracked) == reply
+    session.gate.on_preview(PREVIEW, turn=1)
+    assert "no order has been placed yet" in session.ensure_honest_reply(reply, tracked)
+
+
+def test_a_very_long_turn_never_sends_an_empty_history():
+    session = offline_session()
+    session.history = [{"role": "user", "content": "old"}, {"role": "assistant", "content": "x"},
+                       {"role": "user", "content": "now"}] + [{"role": "tool", "content": "t"}] * 40
+    assert session.recent_history()[0] == {"role": "user", "content": "now"}
+
+
+def test_the_model_sees_every_dish_on_a_menu():
+    from app.genie_prompt import compact, model_view
+    dish = {"name": "Mysore Masala Dosa Special", "price": 343, "veg_type": "veg", "jain_friendly": False,
+            "spice_level": 3, "allergens": ["dairy", "peanut", "gluten"], "prep_minutes": 15, "rating": 4.1,
+            "eta_minutes": 40, "allowed_for_you": True, "blocked_reasons": []}
+    menu = {"restaurant": {"id": "R001", "name": "Chaat Hub 1"}, "dishes": [{**dish, "id": f"D{i:04}"} for i in range(25)]}
+    text = compact(model_view("get_menu", menu))
+    assert "truncated" not in text and all(f"D{i:04}" in text for i in range(25))

@@ -11,6 +11,7 @@ import secrets
 import socket
 import threading
 import time
+import uuid
 from types import SimpleNamespace
 from urllib.parse import urlsplit, urlunsplit
 
@@ -21,9 +22,13 @@ import uvicorn
 
 from app.config import REPO_ROOT, Settings
 from app.migrate import migrate
+from app.security import encode_session_jwt, hash_token
 from app.genie_agent import GenieSession
 from app.llm_client import LLMReply
 from app.seed import seed
+
+
+JWT_SECRET = "t" * 40
 
 
 def _dsn_with_db(dsn: str, dbname: str) -> str:
@@ -65,6 +70,14 @@ class Live:
             assert r.status_code == 200, r.text
             return r.json()["token"]
 
+    # A web login for the user behind an API token (only a web login may change the profile or tokens).
+    def web(self, api_token: str) -> str:
+        user_id = self.sql("SELECT user_id FROM api_tokens WHERE token_hash = $1", hash_token(api_token))[0]["user_id"]
+        session_id = uuid.uuid4()
+        token, expires = encode_session_jwt(JWT_SECRET, user_id, session_id, 60)
+        self.sql("INSERT INTO sessions (id, user_id, expires_at) VALUES ($1, $2, $3)", session_id, user_id, expires)
+        return token
+
     def sql(self, query: str, *args):
         async def _run():
             conn = await asyncpg.connect(self.dsn)
@@ -104,9 +117,11 @@ def live():
         from app.main import create_app
         port = _free_port()
         settings = Settings(
-            database_url=test_dsn, jwt_secret="t" * 40, enforce_hours=False,
+            database_url=test_dsn, jwt_secret=JWT_SECRET, enforce_hours=False,
             sim_speed=1.0, sim_interval_seconds=0.2, preview_ttl_seconds=300,
             self_url=f"http://127.0.0.1:{port}", agent_workers=2, agent_queue_max=6,
+            eval_token_enabled=True,
+            smtp_host=None, email_from=None,  # no emails, whatever .env says (test_account.py has its own server)
             agent_idle_seconds=8,  # reaper ticks every 2s in tests
             weather_enabled=False,
             google_client_id="test-client.apps.googleusercontent.com",  # no calls to the weather service from tests

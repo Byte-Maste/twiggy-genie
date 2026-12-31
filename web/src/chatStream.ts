@@ -1,7 +1,7 @@
 // Chat stream: send a message to Genie (POST /api/chat) and read its Server-Sent Events as they arrive.
 // EventSource can only do GET, so we read the response body ourselves and split it into events.
 
-import { authHeaders } from "./api";
+import { authHeaders, sessionExpired } from "./api";
 
 export interface GenieEvent {
   type: string; // conversation | token | tool_call | tool_result | results | cart | preview | order | done | error
@@ -38,13 +38,27 @@ export async function sendChat(
 
   // Errors before streaming starts (busy, not found...) come back as normal JSON.
   if (!response.ok || !response.body) {
+    if (response.status === 401) sessionExpired();
     const data = await response.json().catch(() => ({}));
     onEvent({ type: "error", data: { code: data.code ?? "ERROR", message: data.message ?? response.statusText } });
     return;
   }
 
-  // Read the stream chunk by chunk. Events are separated by a blank line.
-  const reader = response.body.getReader();
+  let finished = false;
+  await readEvents(response.body, (event) => {
+    if (event.type === "done" || event.type === "error") finished = true;
+    onEvent(event);
+  });
+  // The server closed the stream without an answer (e.g. it restarted): say so instead of leaving an empty bubble.
+  if (!finished) {
+    onEvent({ type: "error", data: { code: "DISCONNECTED",
+      message: "The connection to Genie was lost. Check Your orders before ordering again." } });
+  }
+}
+
+// Read an event stream chunk by chunk. Events are separated by a blank line.
+export async function readEvents(body: ReadableStream<Uint8Array>, onEvent: (event: GenieEvent) => void): Promise<void> {
+  const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
   for (;;) {

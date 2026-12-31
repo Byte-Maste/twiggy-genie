@@ -38,9 +38,11 @@ class Conversation:
     id: str
     user_id: UUID
     session: GenieSession
+    mcp_token: str = ""        # the token its MCP client uses (a new login brings a new one)
     last_used: float = field(default_factory=time.monotonic)
     started: bool = False      # the session's MCP client is connected
     busy: bool = False         # a turn is queued or running
+    pending: str | None = None  # the message being answered (it is saved only when the turn ends)
     saved_count: int = 0       # how many history messages are already in Postgres
 
 
@@ -89,7 +91,8 @@ class AgentPool:
 
     # Drop a conversation from memory and disconnect its MCP client. The saved history stays in Postgres.
     async def close(self, convo: Conversation) -> None:
-        self.conversations.pop(convo.id, None)
+        if self.conversations.get(convo.id) is convo:  # never drop a newer one with the same id
+            del self.conversations[convo.id]
         if convo.started:
             convo.started = False
             with contextlib.suppress(Exception):
@@ -104,12 +107,15 @@ class AgentPool:
             if convo is not None:
                 if convo.user_id != user_id:
                     raise not_found("Conversation")
-                return convo
+                if convo.busy or convo.mcp_token == mcp_token:
+                    return convo
+                # The user signed in again: the old token may be revoked, so reconnect with the new one.
+                await self.close(convo)
             return await self.resume(user_id, mcp_token, conversation_id)
 
         await self.make_room(user_id)
         convo = Conversation(id="conv_" + secrets.token_urlsafe(12), user_id=user_id,
-                             session=self.session_factory(mcp_token))
+                             session=self.session_factory(mcp_token), mcp_token=mcp_token)
         convo.session.who = f"user={short_id(user_id)} convo={convo.id}"
         await chat_history.create_conversation(convo.id, user_id)
         self.conversations[convo.id] = convo
@@ -123,11 +129,17 @@ class AgentPool:
         if history is None:
             raise not_found("Conversation")
         await self.make_room(user_id)
+        # Another request may have resumed it while we waited for the database: use that one. (No await between this
+        # check and storing ours below, so there is only ever one.)
+        already = self.conversations.get(conversation_id)
+        if already is not None:
+            return already
         session = self.session_factory(mcp_token)
         session.history = history
         session.turn_no = sum(1 for m in history if m["role"] == "user")
         session.who = f"user={short_id(user_id)} convo={conversation_id}"
-        convo = Conversation(id=conversation_id, user_id=user_id, session=session, saved_count=len(history))
+        convo = Conversation(id=conversation_id, user_id=user_id, session=session, mcp_token=mcp_token,
+                             saved_count=len(history))
         self.conversations[conversation_id] = convo
         log.info("user=%s convo=%s resumed from Postgres (%d saved messages)", short_id(user_id), conversation_id,
                  len(history))
@@ -153,20 +165,39 @@ class AgentPool:
         log.info("user=%s convo=%s closed to make room (%s)", short_id(oldest.user_id), oldest.id, code)
         await self.close(oldest)
 
-    # The user ended the chat: mark it ended in Postgres and close it.
+    # The user ended the chat: it can still be read, not continued.
     async def end(self, user_id: UUID, conversation_id: str) -> None:
+        await self.finish(user_id, conversation_id, chat_history.end_conversation, "ended")
+
+    # The user deleted the chat: it's gone for them.
+    async def delete(self, user_id: UUID, conversation_id: str) -> None:
+        await self.finish(user_id, conversation_id, chat_history.delete_conversation, "deleted")
+
+    # The account was deleted: close all of this user's chats that aren't in the middle of a turn. (A running turn
+    # can't do anything more: its token no longer works.)
+    async def close_user(self, user_id: UUID) -> None:
+        for convo in [c for c in self.conversations.values() if c.user_id == user_id and not c.busy]:
+            await self.close(convo)
+
+    # Mark the chat in Postgres (ended or deleted) and close it.
+    async def finish(self, user_id: UUID, conversation_id: str, mark, what: str) -> None:
         convo = self.conversations.get(conversation_id)
         if convo is not None and convo.user_id != user_id:
             raise not_found("Conversation")
         if convo is not None and convo.busy:
-            raise AppError("CONVERSATION_BUSY", "Wait for the current reply before ending the chat.", 409)
-        if not await chat_history.end_conversation(conversation_id, user_id):
+            raise AppError("CONVERSATION_BUSY", "Wait for the current reply before you do that.", 409)
+        if not await mark(conversation_id, user_id):
             raise not_found("Conversation")
         if convo is not None:
             await self.close(convo)
-        log.info("user=%s convo=%s ended by the user", short_id(user_id), conversation_id)
+        log.info("user=%s convo=%s %s by the user", short_id(user_id), conversation_id, what)
 
     # ---------- running turns ----------
+
+    # The message Genie is answering right now in this chat, or None.
+    def pending_message(self, conversation_id: str) -> str | None:
+        convo = self.conversations.get(conversation_id)
+        return convo.pending if convo is not None and convo.busy else None
 
     # Queue one user message. Returns a queue of events that ends with a 'done' or 'error' event.
     def submit(self, convo: Conversation, text: str) -> asyncio.Queue:
@@ -179,7 +210,7 @@ class AgentPool:
             log.warning("user=%s convo=%s refused: queue full (%d waiting)", short_id(convo.user_id), convo.id,
                         self.queue.qsize())
             raise AppError("AGENT_BUSY", "Genie is busy with other users. Please try again in a moment.", 503) from None
-        convo.busy = True
+        convo.busy, convo.pending = True, text
         log.info("user=%s convo=%s message: %s", short_id(convo.user_id), convo.id, clip(text))
         convo.last_used = time.monotonic()
         return events
@@ -200,7 +231,7 @@ class AgentPool:
                 log.exception("user=%s convo=%s turn crashed in worker %s", short_id(convo.user_id), convo.id, n)
                 await self.report_error(job, "AGENT_ERROR", "Something went wrong on our side. Please try again.")
             finally:
-                convo.busy = False
+                convo.busy, convo.pending = False, None
                 convo.last_used = time.monotonic()
                 self.queue.task_done()
 
@@ -236,6 +267,10 @@ class AgentPool:
 
     # Tell the caller, and keep an honest record in the chat history: the user's message, then the error.
     async def report_error(self, job: Job, code: str, message: str) -> None:
+        # If the order went through (or may have), say that instead of "try again": nobody should order twice.
+        order_note = job.convo.session.order_note()
+        if order_note:
+            code, message = "ORDER_SENT_REPLY_FAILED", order_note
         log.warning("user=%s convo=%s turn FAILED code=%s | %s", short_id(job.convo.user_id), job.convo.id, code,
                     clip(message))
         with contextlib.suppress(Exception):

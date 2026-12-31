@@ -18,7 +18,7 @@ async def create_conversation(conversation_id: str, user_id: UUID) -> None:
 async def load_conversation(conversation_id: str, user_id: UUID) -> list[dict] | None:
     pool = database.pool()
     found = await pool.fetchval(
-        "SELECT 1 FROM conversations WHERE id = $1 AND user_id = $2 AND ended_at IS NULL",
+        "SELECT 1 FROM conversations WHERE id = $1 AND user_id = $2 AND ended_at IS NULL AND deleted_at IS NULL",
         conversation_id, user_id,
     )
     if not found:
@@ -60,6 +60,14 @@ async def end_conversation(conversation_id: str, user_id: UUID) -> bool:
     return bool(done)
 
 
+# The user deleted the chat: hide it now; retention.py erases it later.
+async def delete_conversation(conversation_id: str, user_id: UUID) -> bool:
+    done = await database.pool().fetchval(
+        """UPDATE conversations SET deleted_at = now(), ended_at = COALESCE(ended_at, now())
+           WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL RETURNING 1""", conversation_id, user_id)
+    return bool(done)
+
+
 # ---------- reading chats back for the web app ----------
 
 TITLE_LENGTH = 60
@@ -77,7 +85,7 @@ async def list_conversations(user_id: UUID, limit: int = 30) -> list[dict]:
                SELECT content FROM chat_messages m
                WHERE m.conversation_id = c.id AND m.role = 'user' ORDER BY m.id LIMIT 1
            ) first ON true
-           WHERE c.user_id = $1
+           WHERE c.user_id = $1 AND c.deleted_at IS NULL
            ORDER BY c.updated_at DESC
            LIMIT $2""",
         user_id, limit,
@@ -109,7 +117,8 @@ def display_message(role: str, content: dict, at) -> dict | None:
 async def conversation_messages(conversation_id: str, user_id: UUID) -> dict | None:
     pool = database.pool()
     convo = await pool.fetchrow(
-        "SELECT ended_at IS NOT NULL AS ended FROM conversations WHERE id = $1 AND user_id = $2",
+        "SELECT ended_at IS NOT NULL AS ended FROM conversations "
+        "WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL",
         conversation_id, user_id,
     )
     if convo is None:

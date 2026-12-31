@@ -42,7 +42,7 @@ def google(live, credential, profile=None):
 
 def test_config_gives_the_public_client_id(live):
     with live.client() as c:
-        assert c.get("/api/auth/config").json() == {"google_client_id": CLIENT_ID}
+        assert c.get("/api/auth/config").json() == {"google_client_id": CLIENT_ID, "password_reset": False}
 
 
 def test_new_google_user_is_asked_for_a_profile_then_signed_up(live):
@@ -64,18 +64,27 @@ def test_new_google_user_is_asked_for_a_profile_then_signed_up(live):
         assert c.get("/api/me/profile").json()["name"] == "Asha Rao"
 
 
-def test_google_links_to_an_existing_password_account(live):
+# Sign-up never verifies the email, so whoever registered it first may be an attacker: linking must lock them out.
+def test_google_linking_removes_the_old_password_sessions_and_tokens(live):
     address = email()
     with live.client() as c:
         r = c.post("/api/auth/signup", json={"email": address, "password": "correct horse battery", **PROFILE})
         assert r.status_code == 201
+    old_session = r.json()["token"]
+    with live.client(old_session) as c:
+        old_mcp_token = c.post("/api/me/tokens", json={"label": "old"}).json()["token"]
     signed_in = google(live, google_token(address))
     assert signed_in.status_code == 200
     rows = live.sql("SELECT count(*) AS n, bool_and(google_sub IS NOT NULL) AS linked FROM users WHERE email = $1",
                     address)
     assert rows[0]["n"] == 1 and rows[0]["linked"] is True
-    with live.client() as c:  # the password still works too
-        assert c.post("/api/auth/login", json={"email": address, "password": "correct horse battery"}).status_code == 200
+    with live.client() as c:
+        assert c.post("/api/auth/login", json={"email": address, "password": "correct horse battery"}).status_code == 401
+    for token in (old_session, old_mcp_token):
+        with live.client(token) as c:
+            assert c.get("/api/me/profile").status_code == 401
+    with live.client(signed_in.json()["token"]) as c:
+        assert c.get("/api/me/profile").status_code == 200
 
 
 def test_google_only_account_has_no_password_login(live):

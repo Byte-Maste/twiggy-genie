@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     llm_api_key: str = "ollama"
     llm_fallback_models: str = ""  # comma-separated backups used when LLM_MODEL's daily quota is used up
 
-    eval_token_enabled: bool = True
+    eval_token_enabled: bool = False  # anyone can create accounts with it: only on while testing
     google_client_id: str | None = None  # Google sign-in (OAuth client id); unset = the Google button is hidden
     sim_speed: float = Field(default=1.0, gt=0)
     sim_interval_seconds: float = Field(default=2.0, gt=0)
@@ -36,6 +36,25 @@ class Settings(BaseSettings):
     agent_max_sessions: int = Field(default=200, ge=1)
     agent_max_conversations_per_user: int = Field(default=3, ge=1)
     agent_turn_timeout_seconds: float = Field(default=600, gt=0)
+
+    # Chat limits per user, so one person can't use up the whole AI quota.
+    chat_messages_per_minute: int = Field(default=20, ge=1)
+    chat_messages_per_day: int = Field(default=300, ge=1)
+
+    # The header in which the host puts the real client address (Render: cf-connecting-ip). Unset = the connection's.
+    client_ip_header: str | None = None
+
+    # Email (email_sender.py). Unset = no emails: no password reset and no address confirmation.
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_username: str | None = None
+    smtp_password: str = ""
+    smtp_starttls: bool = True
+    email_from: str | None = None          # e.g. "Twiggy Genie <hello@example.com>"
+    public_url: str | None = None          # the web address used in emailed links (Render's own by default)
+    require_email_verification: bool = False  # true = chat, orders and MCP tokens need a confirmed address
+
+    retention_days: int = Field(default=30, ge=1)  # deleted accounts and chats are erased after this many days
 
     log_level: str = "INFO"  # DEBUG shows more (each model call); WARNING shows only problems
 

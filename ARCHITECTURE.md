@@ -160,6 +160,8 @@ flowchart LR
 |---|---|
 | Order simulator (`order_simulator.py`) | Each tick claims due orders with `FOR UPDATE SKIP LOCKED` (two processes never move the same order), ticks never overlap, shutdown waits for the current tick. Each status change is saved with the time it was *due*, so a server that slept catches up correctly. |
 | Agent workers (`agent_worker.py`) | As above, plus an idle reaper that closes quiet chats. |
+| Eraser (`retention.py`) | Every hour, claims accounts and chats deleted more than `RETENTION_DAYS` ago with `FOR UPDATE SKIP LOCKED` and erases them, orders included. |
+| Emails (`email_sender.py`) | Sent over SMTP in a thread after the request is answered; shutdown waits for the ones being sent. |
 | Keep-alive (`keep_alive.py`) | On free hosting plans that sleep when idle, the app calls its own public `/api/health` every 10 minutes. |
 | Preference memory (`orders.usual_dishes`) | Not a background job: the usual dishes are computed from past orders when asked, and re-checked against today's rules every time. Genie loads them on a chat's first turn and after each new order. |
 | LLM retries (`llm_client.py`) | Rate-limited or overloaded calls wait for as long as the provider asks, then retry (up to 5 tries). |
@@ -175,6 +177,7 @@ erDiagram
     users ||--|| profiles : has
     users ||--o{ sessions : "web logins"
     users ||--o{ api_tokens : "MCP tokens (hashed)"
+    users ||--o{ email_links : "one-time links (hashed)"
     users ||--|| carts : owns
     carts ||--o{ cart_items : holds
     users ||--o{ order_previews : "confirmation ids"
@@ -215,7 +218,7 @@ Tokens, passwords, API keys and database addresses are never logged; a test chec
 
 ## 10. Testing and evals
 
-- **115 tests** over real HTTP and a throwaway PostgreSQL database per run; nothing under test is mocked (only
+- **273 tests** over real HTTP and a throwaway PostgreSQL database per run; nothing under test is mocked (only
   the LLM is scripted in the agent tests). They cover the safety rules, every way a confirmation id can be wrong,
   concurrent `place_order`, cross-user isolation, the MCP tools, the Genie guards, streaming, the worker pool,
   logging, and the background workers.

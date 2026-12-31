@@ -1,6 +1,6 @@
 # Local development.
 #
-#   docker compose up -d postgres                 # just the database; run the API on your machine
+#   docker compose up -d postgres mailpit         # the database and the test inbox; run the API on your machine
 #   docker compose --profile app up -d --build    # the whole app in Docker: migrate + seed + run
 #                                                 # then open http://127.0.0.1:8000
 #
@@ -23,6 +23,14 @@ services:
       timeout: 3s
       retries: 20
 
+  # Mailpit: a test inbox. It catches every email the app sends and never delivers one to a real address.
+  # Read them at http://127.0.0.1:8025. For real users, set a real provider (docs/DEPLOY.md).
+  mailpit:
+    image: axllent/mailpit:v1.35.1
+    ports:
+      - "127.0.0.1:1025:1025"   # SMTP
+      - "127.0.0.1:8025:8025"   # the inbox
+
   # The app: API + MCP + web UI in one container. Only starts with `--profile app`.
   # Stop any uvicorn you run on your machine first: both use port 8000.
   app:
@@ -32,6 +40,13 @@ services:
     environment:
       # Inside Docker the database is the "postgres" service, not 127.0.0.1:55433.
       DATABASE_URL: postgresql://twiggy:${POSTGRES_PASSWORD}@postgres:5432/twiggy
+      # Emails always go to the Mailpit test inbox here, whatever .env says.
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      SMTP_USERNAME: ""
+      SMTP_PASSWORD: ""
+      SMTP_STARTTLS: "false"
+      EMAIL_FROM: ${EMAIL_FROM:-Twiggy Genie <genie@example.com>}
       # Your laptop's Ollama, reached from inside the container. Set DOCKER_LLM_BASE_URL to use another LLM.
       LLM_BASE_URL: ${DOCKER_LLM_BASE_URL:-http://host.docker.internal:11434/v1}
       # Optional: a different (e.g. smaller, faster) model just for Docker. Defaults to LLM_MODEL from .env.
@@ -43,6 +58,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      mailpit:
+        condition: service_started
 
 volumes:
   twiggy_postgres:

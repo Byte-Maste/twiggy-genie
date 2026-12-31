@@ -12,7 +12,7 @@ from app.auth import CurrentUser, current_user
 from app.catalog import Dish, Restaurant, RestaurantStatus, dish_violations, load_dish, load_restaurant, status_for
 from app.delivery_time import eta_minutes
 from app.errors import AppError, not_found
-from app.profile import get_profile
+from app.profile import get_profile, with_avoided
 from app.schemas import Cart, CartAddIn, CartLine, CartQtyIn, ProfileOut
 
 MAX_QTY = 20
@@ -141,13 +141,15 @@ async def view(user_id: UUID) -> Cart:
         return to_cart(await load_state(conn, user_id), profile)
 
 
-# Add a dish. Refused if it breaks the user's diet or allergens, or the restaurant is closed or too far.
-async def add_item(user_id: UUID, dish_id: str, qty: int = 1, replace_cart: bool = False) -> Cart:
+# Add a dish. Refused if it breaks the user's diet or allergens (the profile's, plus any to avoid just now), or the
+# restaurant is closed or too far.
+async def add_item(user_id: UUID, dish_id: str, qty: int = 1, replace_cart: bool = False,
+                   avoid_allergens: list[str] | None = None) -> Cart:
     if not 1 <= qty <= MAX_QTY:
         raise AppError("INVALID_QTY", f"Quantity must be between 1 and {MAX_QTY}", 422)
 
     async with database.transaction() as conn:
-        profile = await get_profile(user_id, conn)
+        profile = with_avoided(await get_profile(user_id, conn), avoid_allergens)
         dish = await load_dish(dish_id, conn)
         restaurant = await load_restaurant(dish.restaurant_id, conn)
         st = status_for(restaurant, profile)
